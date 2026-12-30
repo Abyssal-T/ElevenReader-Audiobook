@@ -12,13 +12,13 @@ import zipfile
 from assemble_offline_export import M4BAssemblyError, assemble_archive, safe_extract, sha256_file
 
 
-def make_wav(path: Path, frequency: int) -> None:
+def make_wav(path: Path, frequency: int, frame_count: int | None = None) -> None:
     import math
     import struct
 
     rate = 24000
     frames = bytearray()
-    for i in range(rate // 2):
+    for i in range(frame_count if frame_count is not None else rate // 2):
         sample = int(5000 * math.sin(2 * math.pi * frequency * i / rate))
         frames.extend(struct.pack("<h", sample))
     with wave.open(str(path), "wb") as output:
@@ -56,6 +56,36 @@ def make_archive(path: Path, chapter_indices: list[int]) -> None:
             for _, audio, _ in rows:
                 archive.write(audio, audio.name)
 
+
+
+
+def make_many_chapter_archive(path: Path, count: int) -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        audio = root / "chapter.wav"
+        make_wav(audio, 440, frame_count=240)  # 10 ms x 3,000 = 30 seconds.
+        digest = sha256_file(audio)
+        size = audio.stat().st_size
+        properties = [
+            "schema=2",
+            f"bookTitle={base64.b64encode(b'3,000 chapter test').decode()}",
+            "readId=test-read-3000",
+            "voiceId=test-voice",
+            f"totalChapters={count}",
+            f"completedCount={count}",
+        ]
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for index in range(count):
+                filename = f"chapter-{index:04d}.wav"
+                title = base64.b64encode(f"Chapter {index + 1}".encode()).decode()
+                properties.append(
+                    f"completed.{index}={index}|{filename}|{size}|1|{digest}|{title}"
+                )
+                archive.write(audio, filename)
+            archive.writestr(
+                "export-manifest.properties",
+                "\\n".join(properties) + "\\n"
+            )
 
 class OfflineExportTests(unittest.TestCase):
     def test_sha256_streams_file(self):
@@ -118,6 +148,17 @@ class OfflineExportTests(unittest.TestCase):
                     output.writestr(name, data)
             with self.assertRaisesRegex(M4BAssemblyError, "identity is missing"):
                 assemble_archive(archive_path, root / "out.m4b")
+
+    def test_assembler_preserves_three_thousand_chapters(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive_path = root / "three-thousand.zip"
+            output = root / "three-thousand.m4b"
+            make_many_chapter_archive(archive_path, 3000)
+            result = assemble_archive(archive_path, output, "64k")
+            self.assertTrue(output.is_file())
+            self.assertEqual(result["chapter_count"], 3000)
+            self.assertEqual(result["generated_chapter_count"], 3000)
 
     def test_complete_archive_builds_chaptered_m4b(self):
         with tempfile.TemporaryDirectory() as temp:
