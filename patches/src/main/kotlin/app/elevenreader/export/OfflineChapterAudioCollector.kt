@@ -83,6 +83,19 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
         }
     }
 
+    /** Prevent a resumed job from silently mixing books or changing its selected voice. */
+    fun requireManifestIdentity(destination: File, readId: String, voiceId: String) {
+        val file = File(destination, "export-manifest.properties")
+        if (!file.isFile) return
+        val properties = Properties()
+        file.inputStream().use(properties::load)
+        val savedReadId = properties.getProperty("readId") ?: return
+        val savedVoiceId = properties.getProperty("voiceId") ?: return
+        check(savedReadId == readId && savedVoiceId == voiceId) {
+            "This export folder is already assigned to a different book or voice. Use a new export folder to start another voice."
+        }
+    }
+
     /** Atomic Properties checkpoint, merged with previously verified chapters. */
     fun writeManifest(destination: File, bookTitle: String, readId: String, voiceId: String, results: List<Result>, totalChapters: Int) {
         val merged = (verifyManifest(destination, readId, voiceId) + results)
