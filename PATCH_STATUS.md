@@ -19,7 +19,7 @@ Target: ElevenReader 1.7.42 (version code 1796682227), package
 
 ## What this repository scaffold does not claim
 
-There is not yet an installable patch or M4B exporter. The supplied targeted
+The repository now includes a first offline MP3 chapter collector and a serial whole-book resume coordinator. They are buildable project components only; there is still no player UI hook, verified M4B muxer, or installable patched APK. The supplied targeted
 extraction is JADX Java only. The earlier anonymized Smali subset covers
 download/storage internals, but does not provide the player Compose action
 handler bytecode or the exact UI injection point. Several coroutine methods
@@ -29,7 +29,14 @@ A patch fingerprint must be based on the actual 1.7.42 Smali instruction
 sequence. Do not invent a fingerprint from JADX Java or hook guessed method
 descriptors.
 
-## Implementation sequence
+## Implemented in this repository
+
+- `OfflineChapterAudioCollector`: reads the existing per-read/per-voice offline cache, selects chunks using the chapter's absolute character range, decodes the stored MP3 payload, checks for the final chunk, writes a chapter MP3, and computes SHA-256.
+- Atomic `export-manifest.properties` checkpoint with read/voice identity and file-hash verification.
+- `BookExportCoordinator`: serial whole-book orchestration, one voice ID for the entire job, per-chapter checkpointing, resume, and failure isolation. The caller must supply an adapter to ElevenReader's existing offline-download flow; no private API or credential logic is included.
+
+## Remaining implementation sequence
+
 
 1. Pin and fingerprint the 1.7.42 player action dispatch and download entry
    points using matching Smali.
