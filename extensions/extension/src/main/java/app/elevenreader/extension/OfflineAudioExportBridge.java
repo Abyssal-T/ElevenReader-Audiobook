@@ -53,9 +53,11 @@ public final class OfflineAudioExportBridge {
     private static volatile boolean autoExportPending;
     private static volatile boolean autoExportRunning;
     private static volatile String autoExportReadId;
+    private static volatile String autoExportVoiceId;
     private static final String PREFS_NAME = "elevenreader_audiobook_export";
     private static final String PREF_PENDING = "pending";
     private static final String PREF_READ_ID = "read_id";
+    private static final String PREF_VOICE_ID = "voice_id";
 
     private OfflineAudioExportBridge() {}
 
@@ -74,28 +76,40 @@ public final class OfflineAudioExportBridge {
         if (!autoExportPending) {
             autoExportPending = preferences.getBoolean(PREF_PENDING, false);
             autoExportReadId = preferences.getString(PREF_READ_ID, null);
+            autoExportVoiceId = preferences.getString(PREF_VOICE_ID, null);
         }
         if (autoExportPending && currentReadMeta != null
                 && sameRead(autoExportReadId, currentReadMeta) && isOfflineReady(currentReadMeta)) {
+            String actualVoiceId = voiceIdOf(currentReadMeta);
+            if (autoExportVoiceId != null && !autoExportVoiceId.equals(actualVoiceId)) {
+                clearPendingExport(activity);
+                new AlertDialog.Builder(activity).setTitle("Voice changed")
+                        .setMessage("The offline download voice no longer matches the voice selected when export was requested. Nothing was exported.")
+                        .setPositiveButton("OK", null).show();
+                return;
+            }
             beginExport(activity);
         }
     }
 
-    private static void persistPendingExport(Context context, String readId) {
+    private static void persistPendingExport(Context context, String readId, String voiceId) {
         autoExportReadId = readId;
+        autoExportVoiceId = voiceId;
         autoExportPending = readId != null;
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putBoolean(PREF_PENDING, autoExportPending)
                 .putString(PREF_READ_ID, readId)
+                .putString(PREF_VOICE_ID, voiceId)
                 .apply();
     }
 
     private static void clearPendingExport(Context context) {
         autoExportPending = false;
         autoExportReadId = null;
+        autoExportVoiceId = null;
         if (context != null) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-                    .remove(PREF_PENDING).remove(PREF_READ_ID).apply();
+                    .remove(PREF_PENDING).remove(PREF_READ_ID).remove(PREF_VOICE_ID).apply();
         }
     }
 
@@ -127,7 +141,7 @@ public final class OfflineAudioExportBridge {
                 .setTitle("Download audiobook")
                 .setMessage("Use ElevenReader's normal offline download for every chapter, then automatically export the selected voice when it is ready.")
                 .setPositiveButton("Download & export", (dialog, which) -> {
-                    persistPendingExport(activity, readIdOf(currentReadMeta));
+                    persistPendingExport(activity, readIdOf(currentReadMeta), lastUsedVoiceIdOf(currentReadMeta));
                     invokeOriginalCallback(callback, downloadAction);
                     tryAutoExport(activity);
                 })
@@ -224,6 +238,26 @@ public final class OfflineAudioExportBridge {
 
     private static String encodeMetadata(String value) throws IOException {
         return Base64.encodeToString((value == null ? "" : value).getBytes("UTF-8"), Base64.NO_WRAP);
+    }
+
+    private static String lastUsedVoiceIdOf(Object readMeta) {
+        try {
+            Object value = readMeta.getClass().getMethod("getLastUsedVoiceId").invoke(readMeta);
+            return value == null ? null : value.toString();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String voiceIdOf(Object readMeta) {
+        try {
+            Object offline = readMeta.getClass().getMethod("getOfflineReadData").invoke(readMeta);
+            Object value = offline == null ? null : offline.getClass().getMethod("getVoiceId").invoke(offline);
+            if (value != null && !value.toString().isEmpty()) return value.toString();
+        } catch (Throwable ignored) {
+            // Fall back to the voice currently selected in the reader.
+        }
+        return lastUsedVoiceIdOf(readMeta);
     }
 
     private static String readIdOf(Object readMeta) {
