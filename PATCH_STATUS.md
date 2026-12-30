@@ -19,7 +19,7 @@ Target: ElevenReader 1.7.42 (version code 1796682227), package
 
 ## What this repository scaffold does not claim
 
-The repository now includes a first offline MP3 chapter collector and a serial whole-book resume coordinator. They are buildable project components only; there is still no player UI hook, verified M4B muxer, or installable patched APK. The currently accessible attachment is a targeted JADX Java extraction only. It does not include the player Compose action-handler Smali or the complete APK/decompiler archive. Several coroutine methods failed JADX decompilation. Exact player/download fingerprints must be derived from the matching 1.7.42 Smali, not guessed.
+The repository now includes a first offline MP3 chapter collector and a serial whole-book resume coordinator. They are buildable project components only; there is still no player UI hook, verified M4B muxer, or installable patched APK. The targeted JADX extraction is available and confirms exact Java signatures and the UI action flow, but it does not include Smali. Several coroutine bodies, including `startAllChapters`, `invoke`, and `invokeWithVoice`, failed JADX decompilation. The exact DEX method bodies and register layouts are therefore still unverified. Exact player/download fingerprints must be derived from matching 1.7.42 Smali, not guessed.
 
 A patch fingerprint must be based on the actual 1.7.42 Smali instruction
 sequence. Do not invent a fingerprint from JADX Java or hook guessed method
@@ -28,7 +28,7 @@ descriptors.
 ## Implemented in this repository
 
 - `OfflineChapterAudioCollector`: reads the existing per-read/per-voice offline cache, selects chunks using the chapter's absolute character range, decodes the stored MP3 payload, checks for the final chunk, writes a chapter MP3, and computes SHA-256.
-- Atomic `export-manifest.properties` checkpoint with read/voice identity and file-hash verification.
+- Atomic `export-manifest.properties` checkpoint bound to book ID, voice ID, and chapter count, with safe filenames, duplicate-index rejection, and file-hash verification.
 - Streaming Zip64 archive writer for complete books; chapter audio is copied in bounded 1 MiB blocks without loading the book into RAM.
 - Offline archive assembler accepts large archives up to a 64 GiB safety ceiling, streams SHA-256 verification, rejects missing chapter indices, and writes AAC M4B chapter navigation.
 - CI regression tests cover incomplete chapter manifests, unsafe archive paths, missing book/voice identity, duplicate chapter filenames, streaming hashes, and a complete two-chapter M4B build.
