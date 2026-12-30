@@ -27,6 +27,14 @@ current integration details, and remaining validation.
 
 The player patch adds a **Download & export** choice to the existing download action. It still calls ElevenReader's original offline downloader, persists the selected read and voice, and automatically exports when the book reaches READY. Pending requests survive process restarts and are rechecked when the app returns to the foreground. Tapping an already-downloaded book offers Export / Remove / Cancel. The runtime collector uses ElevenReader's character-alignment arrays to trim MP3 chunks at chapter boundaries and refuses incomplete alignment coverage.
 
+## Installation note
+
+Morphe modifies the APK and signs the patched build. Android normally will not
+install that build as an update over the Play Store-signed ElevenReader app.
+If Morphe Manager requires uninstalling the original first, app-private offline
+downloads may be erased. Keep the original EPUBs and be prepared to download
+them again after installing the patched build.
+
 ## Build
 
 The workflow uses Java 21 and Gradle 9.9.4. It is configured to build the
