@@ -31,8 +31,11 @@ jobs:
 
       - name: Test large-book M4B assembly
         run: python3 -m unittest discover -s worker -p "test_*.py" -v
-      - name: Build latest patch bundle
-        run: gradle :patches:generatePatchesList :patches:buildAndroid --no-daemon --stacktrace
+      - name: Build required Morphe extensions and patch bundle
+        run: |
+          gradle :extensions:shared:assemble :extensions:extension:assemble --no-daemon --stacktrace
+          gradle :patches:generatePatchesList :patches:buildAndroid --no-daemon --stacktrace
+          echo 'Built shared and project extension packages before assembling the .mpp bundle.'
       - name: Upload latest bundle
         uses: actions/upload-artifact@v4
         with:
