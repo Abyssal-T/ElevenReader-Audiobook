@@ -81,6 +81,44 @@ class OfflineExportTests(unittest.TestCase):
             with self.assertRaisesRegex(M4BAssemblyError, "contiguous sequence"):
                 assemble_archive(archive_path, root / "out.m4b")
 
+    def test_assembler_rejects_duplicate_chapter_filenames(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source.zip"
+            archive_path = root / "duplicate.zip"
+            make_archive(source, [0, 1])
+            with zipfile.ZipFile(source, "r") as original:
+                entries = {name: original.read(name) for name in original.namelist()}
+            lines = entries["export-manifest.properties"].decode("ascii").splitlines()
+            first_name = lines[6].split("|")[1]
+            second = lines[7].split("|")
+            second[1] = first_name
+            lines[7] = "|".join(second)
+            entries["export-manifest.properties"] = ("\n".join(lines) + "\n").encode("ascii")
+            with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as output:
+                for name, data in entries.items():
+                    output.writestr(name, data)
+            with self.assertRaisesRegex(M4BAssemblyError, "duplicate output filenames"):
+                assemble_archive(archive_path, root / "out.m4b")
+
+    def test_assembler_rejects_manifest_without_voice_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source.zip"
+            archive_path = root / "missing-voice.zip"
+            make_archive(source, [0, 1])
+            with zipfile.ZipFile(source, "r") as original:
+                entries = {name: original.read(name) for name in original.namelist()}
+            manifest = entries["export-manifest.properties"].decode("ascii")
+            entries["export-manifest.properties"] = (
+                "\n".join(line for line in manifest.splitlines() if not line.startswith("voiceId=")) + "\n"
+            ).encode("ascii")
+            with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as output:
+                for name, data in entries.items():
+                    output.writestr(name, data)
+            with self.assertRaisesRegex(M4BAssemblyError, "identity is missing"):
+                assemble_archive(archive_path, root / "out.m4b")
+
     def test_complete_archive_builds_chaptered_m4b(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
