@@ -20,6 +20,8 @@ class OfflineChapterAudioCollector(private val context: Context) {
         val index: Int,
         val title: String,
         val fileNumber: String,
+        val startingCharOffset: Long,
+        val charCount: Long,
         val offlineReady: Boolean,
         val drmProtected: Boolean = false
     )
@@ -39,9 +41,11 @@ class OfflineChapterAudioCollector(private val context: Context) {
         check(cache.canonicalFile.toPath().startsWith(root.canonicalFile.toPath())) { "Invalid offline cache path." }
         check(cache.isDirectory) { "ElevenReader offline audio directory is missing." }
 
+        val chapterEnd = Math.addExact(chapter.startingCharOffset, chapter.charCount)
+        require(chapter.startingCharOffset >= 0L && chapter.charCount > 0L) { "Invalid chapter character range." }
         val chunks = cache.listFiles()?.mapNotNull { file ->
             if (!file.name.endsWith("_chunk.json")) return@mapNotNull null
-            file.name.removeSuffix("_chunk.json").toLongOrNull()?.let { it to file }
+            file.name.removeSuffix("_chunk.json").toLongOrNull()?.takeIf { it >= chapter.startingCharOffset && it < chapterEnd }?.let { it to file }
         }?.sortedBy { it.first } ?: emptyList()
         check(chunks.isNotEmpty()) { "No offline audio chunks were found." }
 
