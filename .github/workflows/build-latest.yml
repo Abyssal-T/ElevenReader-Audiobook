@@ -80,21 +80,26 @@ jobs:
         run: gradle :patches:generatePatchesList :patches:buildAndroid --no-daemon --stacktrace
 
       - name: Verify required extension payloads are inside the bundle
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           python3 - <<'PY'
           import glob
           import zipfile
 
-          bundles = glob.glob("patches/build/libs/patches-*.mpp")
-          if len(bundles) != 1:
-              raise SystemExit(f"Expected exactly one .mpp bundle, found: {bundles}")
+          import os
+
+          version = os.environ["VERSION"]
+          bundle_path = f"patches/build/libs/patches-{version}.mpp"
+          if not os.path.isfile(bundle_path):
+              raise SystemExit(f"Expected primary patch bundle does not exist: {bundle_path}")
           required = {"extensions/shared.mpe", "extensions/extension.mpe"}
-          with zipfile.ZipFile(bundles[0]) as bundle:
+          with zipfile.ZipFile(bundle_path) as bundle:
               names = set(bundle.namelist())
           missing = sorted(required - names)
           if missing:
               raise SystemExit(f"Bundle is missing required Morphe extensions: {missing}")
-          print(f"Verified {bundles[0]} contains both required extension payloads.")
+          print(f"Verified {bundle_path} contains both required extension payloads.")
           PY
 
       - name: Generate Morphe Manager bundle metadata
@@ -124,7 +129,7 @@ jobs:
         with:
           name: elevenreader-audiobook-morphe-${{ steps.version.outputs.version }}
           path: |
-            patches/build/libs/*.mpp
+            patches/build/libs/patches-${{ steps.version.outputs.version }}.mpp
             patches-list.json
           if-no-files-found: error
           retention-days: 30
