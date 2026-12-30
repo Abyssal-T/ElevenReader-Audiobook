@@ -26,6 +26,8 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Iterator;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -395,9 +397,7 @@ public final class OfflineAudioExportBridge {
             String number = name.substring(0, name.length() - "_chunk.json".length());
             try {
                 long position = Long.parseLong(number);
-                if (position >= chapter.start && position < chapter.end && file.isFile()) {
-                    chunks.add(new ChunkFile(position, file));
-                }
+                if (position < chapter.end && file.isFile()) chunks.add(new ChunkFile(position, file));
             } catch (NumberFormatException ignored) {
                 // Ignore unrelated files in the app-private cache directory.
             }
@@ -406,23 +406,50 @@ public final class OfflineAudioExportBridge {
         if (chunks.isEmpty()) {
             throw new IOException("No saved audio chunks found for chapter " + (chapter.index + 1) + ".");
         }
-        if (chunks.get(0).position != chapter.start) {
-            throw new IOException("Chapter " + (chapter.index + 1)
-                    + " begins inside an existing audio chunk. Exact alignment trimming is required; refusing a potentially misaligned export.");
-        }
 
         String fileName = String.format(Locale.ROOT, "%04d-%s.mp3",
                 chapter.index + 1, safeBookName(chapter.title));
         File target = new File(destination, fileName);
         File temp = new File(destination, fileName + ".partial");
         if (temp.exists() && !temp.delete()) throw new IOException("Could not clear partial chapter.");
+
+        long coveredUntil = chapter.start;
         int written = 0;
-        boolean finalSeen = false;
         try (BufferedOutputStream output = new BufferedOutputStream(new FileOutputStream(temp), COPY_BUFFER)) {
             for (ChunkFile chunk : chunks) {
+                if (chunk.position >= chapter.end) break;
                 JSONObject json = new JSONObject(readUtf8(chunk.file));
+                JSONObject alignment = json.optJSONObject("alignment");
+                if (alignment == null) {
+                    if (chunk.position < chapter.start) {
+                        throw new IOException("Chapter " + (chapter.index + 1)
+                                + " starts inside a chunk without alignment metadata.");
+                    }
+                    throw new IOException("Chunk alignment metadata is missing for chapter " + (chapter.index + 1) + ".");
+                }
+
+                JSONArray chars = findAlignmentArray(alignment, "chars");
+                JSONArray durations = findAlignmentArray(alignment, "charDurationsMs");
+                if (chars == null || durations == null || chars.length() != durations.length()
+                        || chars.length() == 0) {
+                    throw new IOException("Invalid character alignment in " + chunk.file.getName());
+                }
+                long chunkEnd = chunk.position + chars.length();
+                if (chunkEnd <= chapter.start || chunk.position >= chapter.end) continue;
+
+                long overlapStart = Math.max(chapter.start, chunk.position);
+                long overlapEnd = Math.min(chapter.end, chunkEnd);
+                if (overlapStart != coveredUntil) {
+                    throw new IOException("Missing or overlapping alignment coverage at character "
+                            + coveredUntil + " in chapter " + (chapter.index + 1) + ".");
+                }
+
+                int fromChar = (int) (overlapStart - chunk.position);
+                int toChar = (int) (overlapEnd - chunk.position);
                 String payload = json.optString("audio", "");
-                if (payload.trim().isEmpty()) continue;
+                if (payload.trim().isEmpty()) {
+                    throw new IOException("Audio payload is missing in " + chunk.file.getName());
+                }
                 byte[] audio;
                 try {
                     audio = Base64.decode(payload, Base64.DEFAULT);
@@ -432,21 +459,86 @@ public final class OfflineAudioExportBridge {
                 if (!isPlausibleMp3(audio)) {
                     throw new IOException("Unrecognized MP3 payload in " + chunk.file.getName());
                 }
-                output.write(audio);
+
+                int fromByte = audioByteOffset(durations, fromChar, audio.length);
+                int toByte = toChar >= chars.length()
+                        ? audio.length
+                        : audioByteOffset(durations, toChar, audio.length);
+                if (fromByte < 0 || toByte > audio.length || toByte <= fromByte) {
+                    throw new IOException("Could not trim MP3 frames at chapter boundary in " + chunk.file.getName());
+                }
+                output.write(audio, fromByte, toByte - fromByte);
                 written++;
-                finalSeen |= json.optBoolean("isFinal", false);
+                coveredUntil = overlapEnd;
+                if (coveredUntil >= chapter.end) break;
             }
         } catch (Throwable failure) {
             temp.delete();
             if (failure instanceof IOException) throw (IOException) failure;
             throw new IOException("Could not extract chapter " + (chapter.index + 1), failure);
         }
-        if (written == 0 || !finalSeen || temp.length() == 0) {
+
+        if (written == 0 || coveredUntil != chapter.end || temp.length() == 0) {
             temp.delete();
-            throw new IOException("Chapter " + (chapter.index + 1) + " is incomplete.");
+            throw new IOException("Chapter " + (chapter.index + 1) + " does not have complete aligned audio.");
+        }
+        if (!isPlausibleMp3(readPrefix(temp, 4))) {
+            temp.delete();
+            throw new IOException("Extracted chapter " + (chapter.index + 1) + " is not a valid MP3 stream.");
         }
         moveReplacing(temp, target);
         return new ChapterResult(chapter.index, chapter.title, target, target.length(), written, sha256(target));
+    }
+
+    private static JSONArray findAlignmentArray(JSONObject alignment, String expected) {
+        JSONArray direct = alignment.optJSONArray(expected);
+        if (direct != null) return direct;
+        String normalized = expected.toLowerCase(Locale.ROOT);
+        String snake = normalized.replaceAll("([a-z])([A-Z])", "$1_$2");
+        direct = alignment.optJSONArray(snake);
+        if (direct != null) return direct;
+        Iterator<String> keys = alignment.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            String lower = key.toLowerCase(Locale.ROOT);
+            if ("chars".equals(expected) && lower.contains("char") && !lower.contains("duration")
+                    && !lower.contains("start")) return alignment.optJSONArray(key);
+            if ("charDurationsMs".equals(expected) && lower.contains("duration") && lower.contains("char")) {
+                return alignment.optJSONArray(key);
+            }
+        }
+        return null;
+    }
+
+    private static int audioByteOffset(JSONArray durations, int charIndex, int audioLength)
+            throws IOException {
+        if (charIndex <= 0) return 0;
+        if (charIndex > durations.length()) throw new IOException("Character alignment index is out of range.");
+        long durationMs = 0;
+        try {
+            for (int i = 0; i < charIndex; i++) durationMs += durations.getLong(i);
+        } catch (JSONException failure) {
+            throw new IOException("Invalid character duration in audio alignment.", failure);
+        }
+        long frameCount = (long) (durationMs / 26.122448979591837d);
+        long offset = frameCount * 417L;
+        if (offset < 0 || offset > audioLength) {
+            throw new IOException("Character alignment points beyond the MP3 chunk.");
+        }
+        return (int) offset;
+    }
+
+    private static byte[] readPrefix(File file, int count) throws IOException {
+        byte[] bytes = new byte[count];
+        try (FileInputStream input = new FileInputStream(file)) {
+            int offset = 0;
+            while (offset < count) {
+                int read = input.read(bytes, offset, count - offset);
+                if (read < 0) break;
+                offset += read;
+            }
+            return offset == count ? bytes : Arrays.copyOf(bytes, offset);
+        }
     }
 
     private static String readUtf8(File file) throws IOException {
