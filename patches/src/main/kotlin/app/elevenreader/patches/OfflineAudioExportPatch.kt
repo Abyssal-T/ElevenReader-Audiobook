@@ -1,6 +1,7 @@
 package app.elevenreader.patches
 
 import app.elevenreader.fingerprints.COMPATIBILITY_ELEVEN_READER
+import app.elevenreader.fingerprints.ComponentActivityOnResumeFingerprint
 import app.elevenreader.fingerprints.PlayerActionsDownloadTileClickFingerprint
 import app.elevenreader.fingerprints.PlayerActionsDownloadTileFingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
@@ -47,6 +48,15 @@ val offlineAudioExportPatch = patch(
                 move-result-object p0
                 check-cast p0, Ldefpackage/vta;
                 return-object p0
+            """
+        )
+
+        // Re-check persisted download-and-export requests whenever the app returns
+        // to the foreground, including after Android kills and recreates the process.
+        ComponentActivityOnResumeFingerprint.method.addInstructions(
+            0,
+            """
+                invoke-static { }, $EXPORT_BRIDGE->onActivityResumed()V
             """
         )
     }
