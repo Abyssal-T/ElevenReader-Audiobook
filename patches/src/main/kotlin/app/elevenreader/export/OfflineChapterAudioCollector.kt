@@ -24,7 +24,7 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
         val offlineReady: Boolean,
         val drmProtected: Boolean = false
     )
-    data class Result(val chapterIndex: Int, val output: File, val bytes: Long, val chunkCount: Int, val sha256: String)
+    data class Result(val chapterIndex: Int, val chapterTitle: String, val output: File, val bytes: Long, val chunkCount: Int, val sha256: String)
 
     private val root get() = File(filesDir, "audiodata-v1")
 
@@ -76,7 +76,7 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
             check(finalSeen) { "Final audio chunk is missing; chapter may be incomplete." }
             check(temp.length() > 0L)
             check(temp.renameTo(finalFile)) { "Could not finalize chapter audio." }
-            return Result(chapter.index, finalFile, finalFile.length(), written, sha256(finalFile))
+            return Result(chapter.index, chapter.title, finalFile, finalFile.length(), written, sha256(finalFile))
         } catch (t: Throwable) {
             temp.delete()
             throw t
@@ -88,7 +88,7 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
         val merged = (verifyManifest(destination, readId, voiceId) + results)
             .associateBy { it.chapterIndex }.values.sortedBy { it.chapterIndex }
         val properties = Properties().apply {
-            setProperty("schema", "1")
+            setProperty("schema", "2")
             setProperty("bookTitle", encode(bookTitle))
             setProperty("readId", readId)
             setProperty("voiceId", voiceId)
@@ -97,7 +97,7 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
             merged.forEachIndexed { index, result ->
                 setProperty("completed.$index", listOf(
                     result.chapterIndex.toString(), result.output.name, result.bytes.toString(),
-                    result.chunkCount.toString(), result.sha256
+                    result.chunkCount.toString(), result.sha256, encode(result.chapterTitle)
                 ).joinToString("|"))
             }
         }
@@ -119,17 +119,18 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
         val results = ArrayList<Result>(count)
         for (index in 0 until count) {
             val fields = properties.getProperty("completed.$index")?.split('|') ?: continue
-            if (fields.size != 5) continue
+            if (fields.size != 6) continue
             val chapterIndex = fields[0].toIntOrNull() ?: continue
             val name = fields[1]
             requireSafeSegment(name, "manifest filename")
             val bytes = fields[2].toLongOrNull() ?: continue
             val chunks = fields[3].toIntOrNull() ?: continue
             val expectedHash = fields[4]
+            val title = try { String(Base64.getDecoder().decode(fields[5]), StandardCharsets.UTF_8) } catch (_: IllegalArgumentException) { continue }
             val audio = File(destination, name)
             if (!audio.isFile || audio.length() != bytes) continue
             val actualHash = sha256(audio)
-            if (actualHash == expectedHash) results += Result(chapterIndex, audio, bytes, chunks, actualHash)
+            if (actualHash == expectedHash) results += Result(chapterIndex, title, audio, bytes, chunks, actualHash)
         }
         return results.sortedBy { it.chapterIndex }
     }
