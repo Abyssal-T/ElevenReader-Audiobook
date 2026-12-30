@@ -44,6 +44,7 @@ tasks {
         dependsOn(build)
         classpath = sourceSets["main"].runtimeClasspath + patchListGeneratorClasspath
         mainClass.set("util.PatchListGeneratorKt")
+        workingDir = projectDir
         argumentProviders.add(CommandLineArgumentProvider {
             listOf(patchesFile.get().asFile.absolutePath)
         })
