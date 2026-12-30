@@ -50,9 +50,9 @@ class OfflineChapterAudioCollector(private val context: Context) {
         check(chunks.isNotEmpty()) { "No offline audio chunks were found." }
 
         val finalFile = File(destination, chapterFileName(chapter.index, chapter.title))
-        if (finalFile.isFile && finalFile.length() > 0L) {
-            return Result(chapter.index, finalFile, finalFile.length(), chunks.size, sha256(finalFile))
-        }
+        val checkpoint = verifyManifest(destination).firstOrNull { it.chapterIndex == chapter.index }
+        if (checkpoint != null && checkpoint.output.name == finalFile.name) return checkpoint
+        if (finalFile.exists()) check(finalFile.delete()) { "Could not replace unverified chapter output." }
         if (!destination.exists()) check(destination.mkdirs()) { "Could not create export directory." }
         val temp = File(destination, finalFile.name + ".partial")
         if (temp.exists()) check(temp.delete()) { "Could not clear stale partial chapter." }
@@ -85,11 +85,12 @@ class OfflineChapterAudioCollector(private val context: Context) {
 
     /** Atomically checkpoint completed chapters after every chapter. */
     fun writeManifest(destination: File, bookTitle: String, readId: String, voiceId: String, results: List<Result>, totalChapters: Int) {
+        val merged = (verifyManifest(destination) + results).associateBy { it.chapterIndex }.values.sortedBy { it.chapterIndex }
         val manifest = JSONObject()
             .put("schema", 1).put("bookTitle", bookTitle).put("readId", readId)
             .put("voiceId", voiceId).put("totalChapters", totalChapters)
             .put("completed", JSONArray().apply {
-                results.sortedBy { it.chapterIndex }.forEach { result ->
+                merged.forEach { result ->
                     put(JSONObject().put("index", result.chapterIndex).put("file", result.output.name)
                         .put("bytes", result.bytes).put("chunks", result.chunkCount).put("sha256", result.sha256))
                 }
