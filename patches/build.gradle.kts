@@ -5,6 +5,11 @@ import com.android.tools.r8.OutputMode
 import com.android.tools.r8.utils.ArchiveResourceProvider
 import ru.vyarus.gradle.plugin.animalsniffer.AnimalSniffer
 
+plugins {
+    // Verify that patch code only uses APIs available on Android.
+    alias(libs.plugins.animalsniffer)
+}
+
 group = "app.elevenreader"
 
 patches {
@@ -70,6 +75,7 @@ tasks {
     }
 
     val checkAndroidApi = register<AnimalSniffer>("checkAndroidApi") {
+        description = "Checks that patch code only uses APIs available on Android."
         group = "verification"
         source(extractPatchesClasses)
         classpath = sourceSets["main"].compileClasspath
