@@ -135,6 +135,19 @@ def _normalize_language_tag(value: str) -> str:
     return aliases.get(code, "")
 
 
+def _should_faststart(duration_ms: int, bitrate: str) -> bool:
+    try:
+        bitrate_bps = int(str(bitrate).lower().removesuffix("k")) * 1000
+    except (TypeError, ValueError):
+        return False
+    if duration_ms <= 0 or bitrate_bps <= 0:
+        return False
+    estimated_bytes = (duration_ms / 1000) * bitrate_bps / 8
+    # Faststart rewrites the completed MP4. Avoid a second full-file copy for
+    # multi-gigabyte books where local playback does not need progressive HTTP.
+    return estimated_bytes < 3 * 1024 * 1024 * 1024
+
+
 def _escape_concat_path(value: str) -> str:
     return value.replace("\\", "\\\\").replace("'", "'\\''")
 
@@ -348,6 +361,9 @@ def assemble_m4b(
                 f"title={_escape_ffmetadata(chapter_title)}",
             ])
         metadata_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        total_duration_ms = max((end_ms for _, end_ms, _ in chapter_records), default=0)
+        output_bitrate = source_bitrate if source_path is not None else bitrate
+        use_faststart = _should_faststart(total_duration_ms, output_bitrate)
 
         try:
             if source_path is None:
@@ -363,11 +379,13 @@ def assemble_m4b(
                     command.extend(["-map", "2:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"])
                 command.extend([
                     "-map_metadata", "1", "-map_chapters", "1",
-                    "-ac", "1", "-ar", "24000", "-c:a", "aac", "-b:a", bitrate, "-movflags", "+faststart",
+                    "-ac", "1", "-ar", "24000", "-c:a", "aac", "-b:a", bitrate,
                 ])
                 language_tag = _normalize_language_tag(metadata.get("language", ""))
                 if language_tag:
                     command.extend(["-metadata:s:a:0", f"language={language_tag}"])
+                if use_faststart:
+                    command.extend(["-movflags", "+faststart"])
                 command.extend(["-f", "ipod", str(temporary_output)])
                 _run(command, timeout=1800)
             else:
@@ -403,7 +421,6 @@ def assemble_m4b(
                     command.extend(["-map", "2:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"])
                 command.extend([
                     "-map_metadata", "1", "-map_chapters", "1", "-c:a", "copy",
-                    "-movflags", "+faststart",
                 ])
                 language_tag = _normalize_language_tag(metadata.get("language", ""))
                 if language_tag:
