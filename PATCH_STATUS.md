@@ -3,6 +3,10 @@
 Target: ElevenReader 1.7.42 (version code 1796682227), package
 `io.elevenlabs.readerapp`.
 
+## Latest CI verification
+
+[Run 52852098325](https://github.com/Abyssal-T/ElevenReader-Audiobook/actions/runs/52852098325) passed: Termux helper syntax, Python M4B regression tests (including 3,000 chapters, metadata, and attached cover art), Morphe bundle build, and artifact upload. Its artifact contains `patches-0.1.0.mpp` and the generated `patches-list.json`. This verifies compilation and exporter tests only; it does not replace applying the patch to the exact 1.7.42 APK and testing it on-device.
+
 ## Confirmed from the supplied decompilation
 
 - The existing offline download path is the correct supported path to reuse.
