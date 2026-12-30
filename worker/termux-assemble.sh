@@ -27,8 +27,14 @@ if [ -f "worker/assemble_offline_export.py" ]; then
   REPO_ROOT="$PWD"
 else
   REPO_ROOT="$HOME/ElevenReader-Audiobook"
-  if [ ! -f "$REPO_ROOT/worker/assemble_offline_export.py" ]; then
-    rm -rf "$REPO_ROOT"
+  if [ -d "$REPO_ROOT/.git" ]; then
+    git -C "$REPO_ROOT" pull --ff-only
+  elif [ -e "$REPO_ROOT" ]; then
+    REPO_ROOT="$HOME/ElevenReader-Audiobook-repo"
+    if [ ! -f "$REPO_ROOT/worker/assemble_offline_export.py" ]; then
+      git clone --depth 1 https://github.com/Abyssal-T/ElevenReader-Audiobook.git "$REPO_ROOT"
+    fi
+  else
     git clone --depth 1 https://github.com/Abyssal-T/ElevenReader-Audiobook.git "$REPO_ROOT"
   fi
 fi
