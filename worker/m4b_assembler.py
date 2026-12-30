@@ -106,6 +106,35 @@ def _audio_stream_info(path: Path, ffprobe: str) -> tuple[tuple[str, int, int], 
     return signature, duration_ms
 
 
+def _normalize_language_tag(value: str) -> str:
+    raw = str(value or "").strip().lower().replace("_", "-")
+    if not raw:
+        return ""
+    if len(raw) == 3 and raw.isalpha():
+        return raw
+    code = raw.split("-", 1)[0]
+    aliases = {
+        "arabic": "ara", "ar": "ara",
+        "chinese": "zho", "zh": "zho",
+        "dutch": "nld", "nl": "nld",
+        "english": "eng", "en": "eng",
+        "french": "fra", "fr": "fra",
+        "german": "deu", "de": "deu",
+        "hindi": "hin", "hi": "hin",
+        "italian": "ita", "it": "ita",
+        "japanese": "jpn", "ja": "jpn",
+        "korean": "kor", "ko": "kor",
+        "polish": "pol", "pl": "pol",
+        "portuguese": "por", "pt": "por",
+        "russian": "rus", "ru": "rus",
+        "spanish": "spa", "es": "spa",
+        "swedish": "swe", "sv": "swe",
+        "turkish": "tur", "tr": "tur",
+        "ukrainian": "ukr", "uk": "ukr",
+    }
+    return aliases.get(code, "")
+
+
 def _escape_concat_path(value: str) -> str:
     return value.replace("\\", "\\\\").replace("'", "'\\''")
 
@@ -335,8 +364,11 @@ def assemble_m4b(
                 command.extend([
                     "-map_metadata", "1", "-map_chapters", "1",
                     "-ac", "1", "-ar", "24000", "-c:a", "aac", "-b:a", bitrate, "-movflags", "+faststart",
-                    "-f", "ipod", str(temporary_output),
                 ])
+                language_tag = _normalize_language_tag(metadata.get("language", ""))
+                if language_tag:
+                    command.extend(["-metadata:s:a:0", f"language={language_tag}"])
+                command.extend(["-f", "ipod", str(temporary_output)])
                 _run(command, timeout=1800)
             else:
                 source_aac = work / "source-audio.aac"
