@@ -42,7 +42,7 @@ These are signature-anchored candidate matches. They do not authorize injecting 
 - Atomic `export-manifest.properties` checkpoint bound to book ID, voice ID, and chapter count, with safe filenames, duplicate-index rejection, and file-hash verification.
 - Streaming Zip64 archive writer for complete books; chapter audio is copied in bounded 1 MiB blocks without loading the book into RAM.
 - Offline archive assembler accepts large archives up to a 64 GiB safety ceiling, streams SHA-256 verification, rejects missing chapter indices, and writes AAC M4B chapter navigation.
-- CI regression tests cover incomplete chapter manifests, unsafe archive paths, missing book/voice identity, duplicate chapter filenames, streaming hashes, and a complete two-chapter M4B build.
+- CI regression tests cover incomplete chapter manifests, unsafe archive paths, missing book/voice identity, duplicate chapter filenames, streaming hashes, a complete two-chapter M4B build, and 3,000 chapter-navigation entries in one M4B.
 - `BookExportCoordinator`: serial whole-book orchestration, one voice ID for the entire job, per-chapter checkpointing, resume, and failure isolation. Checkpoints are bound to book ID, voice ID, and chapter count. The caller must supply an adapter to ElevenReader's existing offline-download flow; no private API or credential logic is included.
 
 ## Remaining implementation sequence
@@ -54,9 +54,9 @@ These are signature-anchored candidate matches. They do not authorize injecting 
 3. Validate chapter boundaries, MP3 frame continuity, preroll handling, and
    alignment metadata against real offline cache samples; the current collector
    uses the app's absolute chunk-position filenames and final-chunk markers.
-4. Add direct M4B assembly on Android or a supported on-device assembly route;
-   the current extension writes a chapter archive and the Python worker builds
-   the chaptered AAC M4B.
+4. Direct M4B assembly is not yet in the extension. The current extension writes
+   a chapter archive; the Python/FFmpeg worker builds the chaptered AAC M4B, and
+   `worker/termux-assemble.sh` provides a local Android/Termux conversion path.
 5. Verify cover art, chapter metadata, and resumable temporary output on real
    ElevenReader audio.
 6. Build and apply the Morphe bundle to the exact 1.7.42 APK, then validate on device.
