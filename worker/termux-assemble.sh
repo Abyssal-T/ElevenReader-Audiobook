@@ -28,7 +28,7 @@ if [ -f "worker/assemble_offline_export.py" ]; then
 else
   REPO_ROOT="$HOME/ElevenReader-Audiobook"
   if [ -d "$REPO_ROOT/.git" ]; then
-    git -C "$REPO_ROOT" pull --ff-only
+    git -C "$REPO_ROOT" pull --ff-only || echo "Using the existing local worker copy."
   elif [ -e "$REPO_ROOT" ]; then
     REPO_ROOT="$HOME/ElevenReader-Audiobook-repo"
     if [ ! -f "$REPO_ROOT/worker/assemble_offline_export.py" ]; then
