@@ -1,5 +1,7 @@
 package app.elevenreader.extension;
 
+import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.util.Base64;
 
@@ -26,6 +28,8 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import java.lang.reflect.Method;
+import app.morphe.extension.shared.Utils;
 
 /**
  * Runtime-side exporter for audio already saved by ElevenReader's own offline
@@ -35,8 +39,75 @@ import java.util.zip.ZipOutputStream;
 public final class OfflineAudioExportBridge {
     private static final int MAX_CHAPTERS = 100000;
     private static final int COPY_BUFFER = 1024 * 1024;
+    private static volatile Object currentReadMeta;
 
     private OfflineAudioExportBridge() {}
+
+    public static void setCurrentReadMeta(Object readMeta) {
+        currentReadMeta = readMeta;
+    }
+
+    /** Forwards normal download actions; turns the READY action into export/remove choices. */
+    public static Object dispatchDownloadAction(Object callback, Object action) {
+        if (action != null && "REMOVE_DOWNLOAD".equals(action.toString()) && currentReadMeta != null) {
+            Activity activity = Utils.getActivity();
+            Object unit = unitValue();
+            if (activity != null && !activity.isFinishing() && unit != null) {
+                activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
+                        .setTitle("Offline audiobook")
+                        .setMessage("Export the downloaded chapter audio, or remove the offline copy.")
+                        .setPositiveButton("Export audiobook", (dialog, which) -> {
+                            Utils.runOnBackgroundThread(() -> {
+                                try {
+                                    File directory = new File(activity.getFilesDir(), "elevenreader-exports");
+                                    File archive = exportReadMeta(activity.getApplicationContext(), currentReadMeta, directory);
+                                    activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
+                                            .setTitle("Export ready")
+                                            .setMessage("Saved export: " + archive.getAbsolutePath())
+                                            .setPositiveButton("OK", null).show());
+                                } catch (Throwable failure) {
+                                    activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
+                                            .setTitle("Export failed")
+                                            .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
+                                            .setPositiveButton("OK", null).show());
+                                }
+                            });
+                        })
+                        .setNeutralButton("Remove download", (dialog, which) -> invokeOriginalCallback(callback, action))
+                        .setNegativeButton("Cancel", null)
+                        .show());
+                return unit;
+            }
+        }
+        return invokeOriginalCallback(callback, action);
+    }
+
+    private static Object invokeOriginalCallback(Object callback, Object action) {
+        if (callback == null || action == null) return unitValue();
+        try {
+            Class<?> sourceType = Class.forName("io.elevenlabs.domain.Analytics$Event$PlayerActionSource");
+            @SuppressWarnings({"rawtypes", "unchecked"})
+            Object source = Enum.valueOf((Class<? extends Enum>) sourceType, "ActionsSheetMenuItem");
+            for (Method method : callback.getClass().getMethods()) {
+                if ("invoke".equals(method.getName()) && method.getParameterTypes().length == 2) {
+                    return method.invoke(callback, action, source);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Fail closed: do not crash the reader if a future app build changes this callback.
+        }
+        return unitValue();
+    }
+
+    private static Object unitValue() {
+        try {
+            java.lang.reflect.Field field = Class.forName("defpackage.vta").getDeclaredField("a");
+            field.setAccessible(true);
+            return field.get(null);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
 
     /**
      * Convenience entry point for the player patch. ReadMeta and its domain
