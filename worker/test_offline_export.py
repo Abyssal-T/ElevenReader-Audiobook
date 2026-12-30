@@ -178,6 +178,14 @@ class OfflineExportTests(unittest.TestCase):
             archive_path = root / "complete.zip"
             output = root / "book.m4b"
             make_archive(archive_path, [0, 1])
+            cover = root / "cover.jpg"
+            subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                 "-i", "color=c=blue:s=32x32", "-frames:v", "1", str(cover), "-y"],
+                check=True, capture_output=True,
+            )
+            with zipfile.ZipFile(archive_path, "a", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.write(cover, "cover.jpg")
             result = assemble_archive(archive_path, output, "64k")
             self.assertTrue(output.is_file())
             self.assertGreater(output.stat().st_size, 0)
@@ -195,6 +203,11 @@ class OfflineExportTests(unittest.TestCase):
             self.assertEqual(tags.get("composer"), "Test Narrator")
             self.assertEqual(stream_tags.get("language"), "eng")
             self.assertEqual(tags.get("genre"), "Fantasy")
+            self.assertTrue(any(
+                stream.get("codec_type") == "video"
+                and stream.get("disposition", {}).get("attached_pic") == 1
+                for stream in probe_data.get("streams", [])
+            ))
 
 
 if __name__ == "__main__":
