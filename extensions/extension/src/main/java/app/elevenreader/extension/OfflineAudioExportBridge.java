@@ -172,6 +172,34 @@ public final class OfflineAudioExportBridge {
         });
     }
 
+    private static String stringGetter(Object target, String method) {
+        try {
+            Object value = target.getClass().getMethod(method).invoke(target);
+            return value == null ? "" : value.toString().trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String listGetter(Object target, String method) {
+        try {
+            Object value = target.getClass().getMethod(method).invoke(target);
+            if (!(value instanceof List)) return "";
+            List<?> items = (List<?>) value;
+            List<String> values = new ArrayList<>();
+            for (Object item : items) {
+                if (item != null && !item.toString().trim().isEmpty()) values.add(item.toString().trim());
+            }
+            return android.text.TextUtils.join(", ", values);
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String encodeMetadata(String value) throws IOException {
+        return Base64.encodeToString((value == null ? "" : value).getBytes("UTF-8"), Base64.NO_WRAP);
+    }
+
     private static String readIdOf(Object readMeta) {
         try {
             return (String) readMeta.getClass().getMethod("getReadId").invoke(readMeta);
@@ -232,6 +260,12 @@ public final class OfflineAudioExportBridge {
         try {
             String readId = (String) readMeta.getClass().getMethod("getReadId").invoke(readMeta);
             String title = (String) readMeta.getClass().getMethod("getTitle").invoke(readMeta);
+            String author = stringGetter(readMeta, "getAuthor");
+            String narrator = listGetter(readMeta, "getNarrators");
+            String language = stringGetter(readMeta, "getLanguage");
+            String genre = listGetter(readMeta, "getGenre");
+            String publicationDate = stringGetter(readMeta, "getPublicationDate");
+            String description = stringGetter(readMeta, "getDescription");
             boolean drm = ((Boolean) readMeta.getClass().getMethod("getUseDrm").invoke(readMeta)).booleanValue();
             if (drm) throw new IOException("DRM-protected books cannot be exported.");
 
@@ -257,7 +291,8 @@ public final class OfflineAudioExportBridge {
                 row.put("drmProtected", false);
                 chapters.put(row);
             }
-            return exportOfflineBook(context, readId, voiceId, title, chapters, outputDirectory);
+            return exportOfflineBook(context, readId, voiceId, title, author, narrator,
+                    language, genre, publicationDate, description, chapters, outputDirectory);
         } catch (IOException | JSONException failure) {
             throw failure;
         } catch (ReflectiveOperationException | ClassCastException failure) {
@@ -270,6 +305,12 @@ public final class OfflineAudioExportBridge {
             String readId,
             String voiceId,
             String bookTitle,
+            String author,
+            String narrator,
+            String language,
+            String genre,
+            String publicationDate,
+            String description,
             JSONArray chapters,
             File outputDirectory
     ) throws IOException, JSONException {
@@ -337,7 +378,8 @@ public final class OfflineAudioExportBridge {
                 result = exportChapter(cache, bookDirectory, row);
             }
             completed.put(row.index, result);
-            writeManifest(manifestFile, bookTitle, readId, voiceId, rows.size(), completed);
+            writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
+                    publicationDate, description, readId, voiceId, rows.size(), completed);
             manifest = loadManifest(manifestFile, readId, voiceId, rows.size());
         }
 
@@ -416,6 +458,12 @@ public final class OfflineAudioExportBridge {
     private static void writeManifest(
             File file,
             String bookTitle,
+            String author,
+            String narrator,
+            String language,
+            String genre,
+            String publicationDate,
+            String description,
             String readId,
             String voiceId,
             int total,
@@ -423,7 +471,13 @@ public final class OfflineAudioExportBridge {
     ) throws IOException {
         Properties manifest = new Properties();
         manifest.setProperty("schema", "2");
-        manifest.setProperty("bookTitle", Base64.encodeToString(bookTitle.getBytes("UTF-8"), Base64.NO_WRAP));
+        manifest.setProperty("bookTitle", encodeMetadata(bookTitle));
+        manifest.setProperty("bookAuthor", encodeMetadata(author));
+        manifest.setProperty("bookNarrator", encodeMetadata(narrator));
+        manifest.setProperty("bookLanguage", encodeMetadata(language));
+        manifest.setProperty("bookGenre", encodeMetadata(genre));
+        manifest.setProperty("bookPublicationDate", encodeMetadata(publicationDate));
+        manifest.setProperty("bookDescription", encodeMetadata(description));
         manifest.setProperty("readId", readId);
         manifest.setProperty("voiceId", voiceId);
         manifest.setProperty("totalChapters", Integer.toString(total));
