@@ -78,7 +78,7 @@ class OfflineExportTests(unittest.TestCase):
             root = Path(temp)
             archive_path = root / "incomplete.zip"
             make_archive(archive_path, [1, 2])
-            with self.assertRaisesRegex(M4BAssemblyError, "contiguous sequence"):
+            with self.assertRaisesRegex(M4BAssemblyError, "invalid or duplicate chapter index"):
                 assemble_archive(archive_path, root / "out.m4b")
 
     def test_assembler_rejects_duplicate_chapter_filenames(self):
