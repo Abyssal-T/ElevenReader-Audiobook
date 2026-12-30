@@ -1,7 +1,9 @@
 name: Build latest Morphe bundle
 
+# A newer push to the same branch, or a newer commit to the same PR,
+# supersedes the older build. Keep main and each PR in separate groups.
 concurrency:
-  group: elevenreader-morphe-release-${{ github.ref }}
+  group: elevenreader-morphe-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 on:
@@ -21,22 +23,62 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
+
+      # setup-gradle restores and saves the Gradle User Home cache across runs.
+      # Keep build outputs incremental; do not run clean before every build.
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.9.4"
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Calculate release version
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            latest="$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"
+            if [[ -z "$latest" ]]; then
+              version="0.1.0"
+            else
+              if [[ ! "$latest" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+                echo "Latest version tag '$latest' is not a supported vMAJOR.MINOR.PATCH tag." >&2
+                exit 1
+              fi
+              major="${BASH_REMATCH[1]}"
+              minor="${BASH_REMATCH[2]}"
+              patch="${BASH_REMATCH[3]}"
+              version="${major}.${minor}.$((patch + 1))"
+            fi
+          else
+            version="$(sed -n 's/^version=//p' gradle.properties | head -n 1)"
+          fi
+          if [[ -z "$version" ]]; then
+            echo "Could not determine project version." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building version $version"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            sed -i "s/^version=.*/version=$version/" gradle.properties
+          fi
+
       - name: Install FFmpeg for M4B regression tests
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Validate Termux conversion helper
         run: bash -n worker/termux-assemble.sh
 
       - name: Test large-book M4B assembly
         run: python3 -m unittest discover -s worker -p "test_*.py" -v
+
       - name: Build Morphe patch bundle
-        run: ./gradlew clean :patches:generatePatchesList :patches:buildAndroid --no-daemon --stacktrace
+        run: gradle :patches:generatePatchesList :patches:buildAndroid --no-daemon --stacktrace
+
       - name: Verify required extension payloads are inside the bundle
         run: |
           python3 - <<'PY'
@@ -54,36 +96,38 @@ jobs:
               raise SystemExit(f"Bundle is missing required Morphe extensions: {missing}")
           print(f"Verified {bundles[0]} contains both required extension payloads.")
           PY
+
+      - name: Generate Morphe Manager bundle metadata
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          version = os.environ["VERSION"]
+          metadata = {
+              "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+              "description": "ElevenReader Audiobook Morphe patch source",
+              "download_url": f"https://github.com/Abyssal-T/ElevenReader-Audiobook/releases/download/v{version}/patches-{version}.mpp",
+              "signature_download_url": "",
+              "version": version,
+          }
+          with open("patches-bundle.json", "w", encoding="utf-8") as stream:
+              json.dump(metadata, stream, indent=2)
+              stream.write("\n")
+          PY
+
       - name: Upload latest bundle
         uses: actions/upload-artifact@v4
         with:
-          name: elevenreader-audiobook-morphe-latest
+          name: elevenreader-audiobook-morphe-${{ steps.version.outputs.version }}
           path: |
             patches/build/libs/*.mpp
             patches-list.json
           if-no-files-found: error
-
-      # Every successful main push gets a new immutable semver release.
-      - name: Calculate incremental release version
-        id: version
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: bash
-        run: |
-          latest="$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)"
-          if [[ -z "$latest" ]]; then
-            version="0.1.0"
-          else
-            if [[ ! "$latest" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-              echo "Latest version tag '$latest' is not a supported vMAJOR.MINOR.PATCH tag." >&2
-              exit 1
-            fi
-            major="${BASH_REMATCH[1]}"
-            minor="${BASH_REMATCH[2]}"
-            patch="${BASH_REMATCH[3]}"
-            version="${major}.${minor}.$((patch + 1))"
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Creating release v$version"
+          retention-days: 30
 
       - name: Publish versioned patch to GitHub Releases
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -100,5 +144,24 @@ jobs:
           files: |
             patches/build/libs/*.mpp
             patches-list.json
+            patches-bundle.json
           make_latest: true
           fail_on_unmatched_files: true
+
+      # Keep the repository's static Manager source metadata in sync with the
+      # immutable release. GITHUB_TOKEN pushes do not recursively trigger runs.
+      - name: Commit release metadata
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add gradle.properties patches-bundle.json
+          if git diff --cached --quiet; then
+            echo "Release metadata is already synchronized."
+            exit 0
+          fi
+          git commit -m "chore(release): sync Morphe metadata for v$VERSION [skip ci]"
+          git push
