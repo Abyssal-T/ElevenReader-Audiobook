@@ -50,6 +50,9 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
                 ?.let { it to file }
         }?.sortedBy { it.first } ?: emptyList()
         check(chunks.isNotEmpty()) { "No offline audio chunks were found for this chapter range." }
+        check(chunks.first().first == chapter.startingCharOffset) {
+            "Chapter begins inside an existing audio chunk. Exact alignment trimming is required; refusing a potentially misaligned export."
+        }
 
         val finalFile = File(destination, chapterFileName(chapter.index, chapter.title))
         val checkpoint = verifyManifest(destination, readId, voiceId).firstOrNull { it.chapterIndex == chapter.index }
