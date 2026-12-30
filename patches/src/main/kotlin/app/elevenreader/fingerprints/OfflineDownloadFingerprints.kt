@@ -65,17 +65,12 @@ internal object OfflineReadsDownloaderDoWorkFingerprint : Fingerprint(
 
 
 internal object PlayerActionsDownloadTileFingerprint : Fingerprint(
+    // JADX 1.7.42 identifies this private Compose helper by its exact owner
+    // and method name. Its generated Compose parameter descriptors are not
+    // stable across compiler/decompiler representations, so don't overconstrain
+    // the match with the reconstructed Java parameter list.
     definingClass = "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/elements/echo/menu/PlayerActionsSheetKt;",
-    name = "DownloadTile",
-    returnType = "V",
-    parameters = listOf(
-        "Ldefpackage/xo8;",
-        "Lio/elevenlabs/domain/model/ReadMeta;",
-        "Lio/elevenlabs/ui/components/scaffolds/BottomSheetControl;",
-        "Ldefpackage/yv3;",
-        "Ldefpackage/ds1;",
-        "I"
-    )
+    name = "DownloadTile"
 )
 
 internal object PlayerActionsDownloadTileClickFingerprint : Fingerprint(
