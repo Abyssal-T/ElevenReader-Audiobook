@@ -177,14 +177,27 @@ public final class OfflineAudioExportBridge {
         final Object readMetaForExport = currentReadMeta;
         ProgressDialog progress = new ProgressDialog(activity);
         progress.setTitle("Exporting chapters");
-        progress.setMessage("Verifying and collecting downloaded audio…");
-        progress.setIndeterminate(true);
+        progress.setMessage("Preparing chapter export…");
+        progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        progress.setMax(1);
+        progress.setProgress(0);
+        progress.setIndeterminate(false);
         progress.setCancelable(false);
         progress.show();
         Utils.runOnBackgroundThread(() -> {
             try {
                 File directory = new File(activity.getFilesDir(), "elevenreader-exports");
-                File archive = exportReadMeta(activity.getApplicationContext(), readMetaForExport, directory);
+                File archive = exportReadMeta(activity.getApplicationContext(), readMetaForExport, directory,
+                        (completed, total) -> activity.runOnUiThread(() -> {
+                            if (progress.isShowing()) {
+                                progress.setMax(Math.max(1, total));
+                                progress.setProgress(completed);
+                                progress.setMessage("Collecting chapters: " + completed + " / " + total);
+                            }
+                        }));
+                activity.runOnUiThread(() -> {
+                    if (progress.isShowing()) progress.setMessage("Copying chapter archive to Downloads…");
+                });
                 Uri downloadsUri = copyToDownloads(activity, archive);
                 if (downloadsUri != null) cleanupPrivateWorkspace(archive, readMetaForExport);
                 activity.runOnUiThread(() -> {
@@ -428,6 +441,12 @@ public final class OfflineAudioExportBridge {
      */
     public static File exportReadMeta(Context context, Object readMeta, File outputDirectory)
             throws IOException, JSONException {
+        return exportReadMeta(context, readMeta, outputDirectory, null);
+    }
+
+    public static File exportReadMeta(
+            Context context, Object readMeta, File outputDirectory, ExportProgressListener progressListener
+    ) throws IOException, JSONException {
         if (readMeta == null) throw new IllegalArgumentException("Current book metadata is unavailable.");
         try {
             String readId = (String) readMeta.getClass().getMethod("getReadId").invoke(readMeta);
@@ -464,8 +483,9 @@ public final class OfflineAudioExportBridge {
                 row.put("drmProtected", false);
                 chapters.put(row);
             }
+            if (progressListener != null) progressListener.onProgress(0, chapters.length());
             return exportOfflineBook(context, readId, voiceId, title, author, narrator,
-                    language, genre, publicationDate, description, coverUrl, chapters, outputDirectory);
+                    language, genre, publicationDate, description, coverUrl, chapters, outputDirectory, progressListener);
         } catch (IOException | JSONException failure) {
             throw failure;
         } catch (ReflectiveOperationException | ClassCastException failure) {
@@ -486,7 +506,8 @@ public final class OfflineAudioExportBridge {
             String description,
             String coverUrl,
             JSONArray chapters,
-            File outputDirectory
+            File outputDirectory,
+            ExportProgressListener progressListener
     ) throws IOException, JSONException {
         if (context == null) throw new IllegalArgumentException("Context is required.");
         requireSafeSegment(readId, "readId");
@@ -561,6 +582,9 @@ public final class OfflineAudioExportBridge {
             writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
                     publicationDate, description, readId, voiceId, rows.size(), completed);
             manifest = loadManifest(manifestFile, readId, voiceId, rows.size());
+            if (progressListener != null && (completed.size() % 10 == 0 || completed.size() == rows.size())) {
+                progressListener.onProgress(completed.size(), rows.size());
+            }
         }
 
         if (completed.size() != rows.size()) {
