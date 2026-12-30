@@ -38,6 +38,50 @@ public final class OfflineAudioExportBridge {
 
     private OfflineAudioExportBridge() {}
 
+    /**
+     * Convenience entry point for the player patch. ReadMeta and its domain
+     * models remain owned by ElevenReader; reflection avoids bundling duplicate
+     * copies of app classes into the extension APK.
+     */
+    public static File exportReadMeta(Context context, Object readMeta, File outputDirectory)
+            throws IOException, JSONException {
+        if (readMeta == null) throw new IllegalArgumentException("Current book metadata is unavailable.");
+        try {
+            String readId = (String) readMeta.getClass().getMethod("getReadId").invoke(readMeta);
+            String title = (String) readMeta.getClass().getMethod("getTitle").invoke(readMeta);
+            boolean drm = ((Boolean) readMeta.getClass().getMethod("getUseDrm").invoke(readMeta)).booleanValue();
+            if (drm) throw new IOException("DRM-protected books cannot be exported.");
+
+            Object offlineData = readMeta.getClass().getMethod("getOfflineReadData").invoke(readMeta);
+            if (offlineData == null) throw new IOException("Download this book in ElevenReader before exporting it.");
+            Object status = offlineData.getClass().getMethod("getStatus").invoke(offlineData);
+            if (status == null || !"READY".equals(status.toString())) {
+                throw new IOException("ElevenReader must finish its offline download before export.");
+            }
+            String voiceId = (String) offlineData.getClass().getMethod("getVoiceId").invoke(offlineData);
+            Object chapterValue = readMeta.getClass().getMethod("getChapters").invoke(readMeta);
+            if (!(chapterValue instanceof List)) throw new IOException("ElevenReader chapter metadata is unavailable.");
+
+            JSONArray chapters = new JSONArray();
+            for (Object chapter : (List<?>) chapterValue) {
+                JSONObject row = new JSONObject();
+                row.put("index", ((Number) chapter.getClass().getMethod("getIndex").invoke(chapter)).intValue());
+                row.put("title", chapter.getClass().getMethod("getChapterName").invoke(chapter));
+                row.put("startingCharOffset", ((Number) chapter.getClass().getMethod("getStartingCharOffset").invoke(chapter)).longValue());
+                row.put("charCount", ((Number) chapter.getClass().getMethod("getCharCount").invoke(chapter)).longValue());
+                row.put("fileNumber", chapter.getClass().getMethod("getAudioFileNumber").invoke(chapter));
+                row.put("offlineReady", true);
+                row.put("drmProtected", false);
+                chapters.put(row);
+            }
+            return exportOfflineBook(context, readId, voiceId, title, chapters, outputDirectory);
+        } catch (IOException | JSONException failure) {
+            throw failure;
+        } catch (ReflectiveOperationException | ClassCastException failure) {
+            throw new IOException("This ElevenReader version does not expose the expected book metadata.", failure);
+        }
+    }
+
     public static File exportOfflineBook(
             Context context,
             String readId,
