@@ -74,13 +74,11 @@ internal object PlayerActionsDownloadTileFingerprint : Fingerprint(
 )
 
 internal object PlayerActionsDownloadTileClickFingerprint : Fingerprint(
+    // Keep the owner and compiler-generated helper name as the stable anchor.
+    // The reconstructed parameter and return descriptors are not reliable
+    // across Kotlin Compose/Dex compiler representations.
     definingClass = "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/elements/echo/menu/PlayerActionsSheetKt;",
-    name = "DownloadTile\$lambda\$0\$0",
-    returnType = "Ldefpackage/vta;",
-    parameters = listOf(
-        "Ldefpackage/yv3;",
-        "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/DownloadAction;"
-    )
+    name = "DownloadTile\$lambda\$0\$0"
 )
 
 
