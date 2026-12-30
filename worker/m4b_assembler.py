@@ -403,8 +403,12 @@ def assemble_m4b(
                     command.extend(["-map", "2:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"])
                 command.extend([
                     "-map_metadata", "1", "-map_chapters", "1", "-c:a", "copy",
-                    "-movflags", "+faststart", "-f", "ipod", str(temporary_output),
+                    "-movflags", "+faststart",
                 ])
+                language_tag = _normalize_language_tag(metadata.get("language", ""))
+                if language_tag:
+                    command.extend(["-metadata:s:a:0", f"language={language_tag}"])
+                command.extend(["-f", "ipod", str(temporary_output)])
                 _run(command, timeout=1800)
         except Exception:
             temporary_output.unlink(missing_ok=True)
