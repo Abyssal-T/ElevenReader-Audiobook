@@ -227,38 +227,33 @@ public final class OfflineAudioExportBridge {
             }
         }
 
-        Properties manifest = new Properties();
-        manifest.setProperty("schema", "2");
-        manifest.setProperty("bookTitle", Base64.encodeToString(bookTitle.getBytes("UTF-8"), Base64.NO_WRAP));
-        manifest.setProperty("readId", readId);
-        manifest.setProperty("voiceId", voiceId);
-        manifest.setProperty("totalChapters", Integer.toString(rows.size()));
+        File bookDirectory = new File(outputDirectory,
+                safeBookName(readId) + "-" + safeBookName(voiceId));
+        if (!bookDirectory.isDirectory() && !bookDirectory.mkdirs()) {
+            throw new IOException("Could not create the book checkpoint directory.");
+        }
+        File manifestFile = new File(bookDirectory, "export-manifest.properties");
+        Properties manifest = loadManifest(manifestFile, readId, voiceId, rows.size());
+        java.util.TreeMap<Integer, ChapterResult> completed = new java.util.TreeMap<>();
 
-        List<File> chapterFiles = new ArrayList<>(rows.size());
-        List<ChapterResult> results = new ArrayList<>(rows.size());
         for (ChapterRow row : rows) {
-            ChapterResult result = exportChapter(cache, outputDirectory, row);
-            results.add(result);
-            chapterFiles.add(result.file);
+            ChapterResult result = verifyExistingChapter(bookDirectory, manifest, row);
+            if (result == null) {
+                result = exportChapter(cache, bookDirectory, row);
+            }
+            completed.put(row.index, result);
+            writeManifest(manifestFile, bookTitle, readId, voiceId, rows.size(), completed);
+            manifest = loadManifest(manifestFile, readId, voiceId, rows.size());
         }
 
-        manifest.setProperty("completedCount", Integer.toString(results.size()));
-        for (int i = 0; i < results.size(); i++) {
-            ChapterResult result = results.get(i);
-            String title = Base64.encodeToString(result.title.getBytes("UTF-8"), Base64.NO_WRAP);
-            manifest.setProperty("completed." + i, result.index + "|" + result.file.getName() + "|"
-                    + result.bytes + "|" + result.chunkCount + "|" + result.sha256 + "|" + title);
+        if (completed.size() != rows.size()) {
+            throw new IOException("Not every chapter has a verified checkpoint.");
         }
+        List<File> chapterFiles = new ArrayList<>(rows.size());
+        for (ChapterResult result : completed.values()) chapterFiles.add(result.file);
 
-        File manifestFile = new File(outputDirectory, "export-manifest.properties");
-        File manifestTemp = new File(outputDirectory, "export-manifest.properties.tmp");
-        try (FileOutputStream stream = new FileOutputStream(manifestTemp)) {
-            manifest.store(stream, "ElevenReader audiobook export checkpoint");
-            stream.getFD().sync();
-        }
-        moveReplacing(manifestTemp, manifestFile);
-
-        File archive = new File(outputDirectory, safeBookName(bookTitle) + ".elevenexport.zip");
+        File archive = new File(outputDirectory,
+                safeBookName(bookTitle) + "-" + safeBookName(readId) + ".elevenexport.zip");
         File archiveTemp = new File(outputDirectory, archive.getName() + ".partial");
         if (archiveTemp.exists() && !archiveTemp.delete()) {
             throw new IOException("Could not clear partial archive.");
@@ -279,6 +274,76 @@ public final class OfflineAudioExportBridge {
         }
         moveReplacing(archiveTemp, archive);
         return archive;
+    }
+
+    private static Properties loadManifest(File file, String readId, String voiceId, int total)
+            throws IOException {
+        Properties manifest = new Properties();
+        if (!file.exists()) return manifest;
+        if (!file.isFile()) throw new IOException("Export manifest is not a regular file.");
+        try (FileInputStream input = new FileInputStream(file)) {
+            manifest.load(input);
+        }
+        if (!"2".equals(manifest.getProperty("schema"))
+                || !readId.equals(manifest.getProperty("readId"))
+                || !voiceId.equals(manifest.getProperty("voiceId"))
+                || !Integer.toString(total).equals(manifest.getProperty("totalChapters"))) {
+            throw new IOException("Saved export belongs to a different book, voice, or chapter count.");
+        }
+        return manifest;
+    }
+
+    private static ChapterResult verifyExistingChapter(File directory, Properties manifest, ChapterRow row)
+            throws IOException {
+        String checkpoint = manifest.getProperty("completed." + row.index);
+        if (checkpoint == null) return null;
+        String[] fields = checkpoint.split("\\\\|", 6);
+        if (fields.length != 6) return null;
+        try {
+            int index = Integer.parseInt(fields[0]);
+            String fileName = fields[1];
+            long bytes = Long.parseLong(fields[2]);
+            int chunks = Integer.parseInt(fields[3]);
+            String digest = fields[4].toLowerCase(Locale.ROOT);
+            String title = new String(Base64.decode(fields[5], Base64.DEFAULT), "UTF-8");
+            if (index != row.index || fileName.isEmpty() || !new File(fileName).getName().equals(fileName)
+                    || fileName.contains("\\\\") || bytes <= 0 || chunks <= 0
+                    || digest.length() != 64 || !digest.matches("[0-9a-f]{64}")) return null;
+            File file = new File(directory, fileName);
+            if (!file.getCanonicalFile().toPath().startsWith(directory.getCanonicalFile().toPath())
+                    || !file.isFile() || file.length() != bytes || !digest.equals(sha256(file))) return null;
+            return new ChapterResult(index, title, file, bytes, chunks, digest);
+        } catch (RuntimeException | java.io.UnsupportedEncodingException failure) {
+            return null;
+        }
+    }
+
+    private static void writeManifest(
+            File file,
+            String bookTitle,
+            String readId,
+            String voiceId,
+            int total,
+            java.util.SortedMap<Integer, ChapterResult> completed
+    ) throws IOException {
+        Properties manifest = new Properties();
+        manifest.setProperty("schema", "2");
+        manifest.setProperty("bookTitle", Base64.encodeToString(bookTitle.getBytes("UTF-8"), Base64.NO_WRAP));
+        manifest.setProperty("readId", readId);
+        manifest.setProperty("voiceId", voiceId);
+        manifest.setProperty("totalChapters", Integer.toString(total));
+        manifest.setProperty("completedCount", Integer.toString(completed.size()));
+        for (ChapterResult result : completed.values()) {
+            String title = Base64.encodeToString(result.title.getBytes("UTF-8"), Base64.NO_WRAP);
+            manifest.setProperty("completed." + result.index, result.index + "|" + result.file.getName()
+                    + "|" + result.bytes + "|" + result.chunkCount + "|" + result.sha256 + "|" + title);
+        }
+        File temp = new File(file.getParentFile(), file.getName() + ".tmp");
+        try (FileOutputStream stream = new FileOutputStream(temp)) {
+            manifest.store(stream, "ElevenReader audiobook export checkpoint");
+            stream.getFD().sync();
+        }
+        moveReplacing(temp, file);
     }
 
     private static Uri copyToDownloads(Context context, File source) throws IOException {
