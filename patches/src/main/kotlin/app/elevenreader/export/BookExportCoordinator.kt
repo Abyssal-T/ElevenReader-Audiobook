@@ -1,6 +1,7 @@
 package app.elevenreader.export
 
 import java.io.File
+import kotlinx.coroutines.CancellationException
 
 /**
  * Whole-book, one-voice coordinator. The patch adapter must invoke
@@ -39,7 +40,9 @@ class BookExportCoordinator(private val collector: OfflineChapterAudioCollector)
         val ordered = chapters.sortedBy { it.index }
         if (!outputDirectory.exists()) check(outputDirectory.mkdirs())
 
-        val completed = collector.verifyManifest(outputDirectory).associateBy { it.chapterIndex }.toMutableMap()
+        val requestedIndices = ordered.map { it.index }.toSet()
+        val completed = collector.verifyManifest(outputDirectory, readId, voiceId)
+            .filter { it.chapterIndex in requestedIndices }.associateBy { it.chapterIndex }.toMutableMap()
         val failed = ArrayList<Int>()
         var skipped = 0
 
@@ -69,6 +72,7 @@ class BookExportCoordinator(private val collector: OfflineChapterAudioCollector)
                 collector.writeManifest(outputDirectory, bookTitle, readId, voiceId, completed.values.toList(), ordered.size)
                 onProgress(Progress(completed.size, ordered.size, chapter.index, failed.size, skipped))
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 failed += chapter.index
                 onProgress(Progress(completed.size, ordered.size, chapter.index, failed.size, skipped))
                 // Isolate the failure; successful chapters remain checkpointed.
