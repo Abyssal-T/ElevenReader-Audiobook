@@ -50,7 +50,7 @@ class OfflineChapterAudioCollector(private val context: Context) {
         check(chunks.isNotEmpty()) { "No offline audio chunks were found." }
 
         val finalFile = File(destination, chapterFileName(chapter.index, chapter.title))
-        val checkpoint = verifyManifest(destination).firstOrNull { it.chapterIndex == chapter.index }
+        val checkpoint = verifyManifest(destination, readId, voiceId).firstOrNull { it.chapterIndex == chapter.index }
         if (checkpoint != null && checkpoint.output.name == finalFile.name) return checkpoint
         if (finalFile.exists()) check(finalFile.delete()) { "Could not replace unverified chapter output." }
         if (!destination.exists()) check(destination.mkdirs()) { "Could not create export directory." }
@@ -85,7 +85,7 @@ class OfflineChapterAudioCollector(private val context: Context) {
 
     /** Atomically checkpoint completed chapters after every chapter. */
     fun writeManifest(destination: File, bookTitle: String, readId: String, voiceId: String, results: List<Result>, totalChapters: Int) {
-        val merged = (verifyManifest(destination) + results).associateBy { it.chapterIndex }.values.sortedBy { it.chapterIndex }
+        val merged = (verifyManifest(destination, readId, voiceId) + results).associateBy { it.chapterIndex }.values.sortedBy { it.chapterIndex }
         val manifest = JSONObject()
             .put("schema", 1).put("bookTitle", bookTitle).put("readId", readId)
             .put("voiceId", voiceId).put("totalChapters", totalChapters)
@@ -98,10 +98,13 @@ class OfflineChapterAudioCollector(private val context: Context) {
         atomicWrite(File(destination, "export-manifest.json"), manifest.toString(2))
     }
 
-    fun verifyManifest(destination: File): List<Result> {
+    fun verifyManifest(destination: File, readId: String? = null, voiceId: String? = null): List<Result> {
         val file = File(destination, "export-manifest.json")
         if (!file.isFile) return emptyList()
-        val rows = JSONObject(file.readText(Charsets.UTF_8)).optJSONArray("completed") ?: return emptyList()
+        val root = JSONObject(file.readText(Charsets.UTF_8))
+        if (readId != null && root.optString("readId") != readId) return emptyList()
+        if (voiceId != null && root.optString("voiceId") != voiceId) return emptyList()
+        val rows = root.optJSONArray("completed") ?: return emptyList()
         val valid = ArrayList<Result>(rows.length())
         for (i in 0 until rows.length()) {
             val row = rows.getJSONObject(i)
