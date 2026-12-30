@@ -128,20 +128,31 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
         if (readId != null && properties.getProperty("readId") != readId) return emptyList()
         if (voiceId != null && properties.getProperty("voiceId") != voiceId) return emptyList()
         val count = properties.getProperty("completedCount")?.toIntOrNull() ?: return emptyList()
-        if (count < 0 || count > 100_000) return emptyList()
+        val totalChapters = properties.getProperty("totalChapters")?.toIntOrNull() ?: return emptyList()
+        if (count < 0 || count > 100_000 || totalChapters <= 0 || totalChapters > 100_000 || count > totalChapters) {
+            return emptyList()
+        }
         val results = ArrayList<Result>(count)
+        val seenIndices = HashSet<Int>()
+        val destinationRoot = destination.canonicalFile.toPath()
         for (index in 0 until count) {
             val fields = properties.getProperty("completed.$index")?.split('|') ?: continue
             if (fields.size != 6) continue
             val chapterIndex = fields[0].toIntOrNull() ?: continue
+            if (chapterIndex !in 0 until totalChapters || !seenIndices.add(chapterIndex)) continue
             val name = fields[1]
-            requireSafeSegment(name, "manifest filename")
+            try {
+                requireSafeSegment(name, "manifest filename")
+            } catch (_: IllegalArgumentException) {
+                continue
+            }
             val bytes = fields[2].toLongOrNull() ?: continue
             val chunks = fields[3].toIntOrNull() ?: continue
-            val expectedHash = fields[4]
+            val expectedHash = fields[4].lowercase(Locale.ROOT)
+            if (bytes <= 0L || chunks <= 0 || !expectedHash.matches(Regex("[0-9a-f]{64}"))) continue
             val title = try { String(Base64.getDecoder().decode(fields[5]), StandardCharsets.UTF_8) } catch (_: IllegalArgumentException) { continue }
             val audio = File(destination, name)
-            if (!audio.isFile || audio.length() != bytes) continue
+            if (!audio.isFile || !audio.canonicalFile.toPath().startsWith(destinationRoot) || audio.length() != bytes) continue
             val actualHash = sha256(audio)
             if (actualHash == expectedHash) results += Result(chapterIndex, title, audio, bytes, chunks, actualHash)
         }
