@@ -493,8 +493,7 @@ public final class OfflineAudioExportBridge {
     private static JSONArray findAlignmentArray(JSONObject alignment, String expected) {
         JSONArray direct = alignment.optJSONArray(expected);
         if (direct != null) return direct;
-        String normalized = expected.toLowerCase(Locale.ROOT);
-        String snake = normalized.replaceAll("([a-z])([A-Z])", "$1_$2");
+        String snake = expected.replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT);
         direct = alignment.optJSONArray(snake);
         if (direct != null) return direct;
         Iterator<String> keys = alignment.keys();
