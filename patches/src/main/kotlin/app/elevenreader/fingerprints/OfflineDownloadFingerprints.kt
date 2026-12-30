@@ -87,3 +87,11 @@ internal object PlayerActionsDownloadTileClickFingerprint : Fingerprint(
         "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/DownloadAction;"
     )
 )
+
+
+internal object ComponentActivityOnResumeFingerprint : Fingerprint(
+    definingClass = "Landroidx/activity/ComponentActivity;",
+    name = "onResume",
+    returnType = "V",
+    parameters = listOf()
+)
