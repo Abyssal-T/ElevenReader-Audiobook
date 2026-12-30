@@ -1,6 +1,6 @@
 dependencies {
-    // Build the shared extension against Morphe's extension runtime library.
-    implementation(project(":extensions:shared:library"))
+    // The shared extension must package Morphe's runtime classes in its own DEX.
+    implementation(libs.morphe.extensions.library)
 }
 
 android {
