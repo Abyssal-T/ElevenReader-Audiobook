@@ -49,67 +49,138 @@ public final class OfflineAudioExportBridge {
     private static final int MAX_CHAPTERS = 100000;
     private static final int COPY_BUFFER = 1024 * 1024;
     private static volatile Object currentReadMeta;
+    private static volatile boolean autoExportPending;
+    private static volatile boolean autoExportRunning;
+    private static volatile String autoExportReadId;
 
     private OfflineAudioExportBridge() {}
 
     public static void setCurrentReadMeta(Object readMeta) {
         currentReadMeta = readMeta;
+        if (autoExportPending && !autoExportRunning && readMeta != null
+                && sameRead(autoExportReadId, readMeta) && isOfflineReady(readMeta)) {
+            autoExportPending = false;
+            Activity activity = Utils.getActivity();
+            if (activity != null && !activity.isFinishing()) beginExport(activity);
+        }
     }
 
-    /** Forwards normal download actions; turns the READY action into export/remove choices. */
+    /** Forwards normal actions, offers one-tap download-and-export, and intercepts removal. */
     public static Object dispatchDownloadAction(Object callback, Object action) {
-        if (action != null && "REMOVE_DOWNLOAD".equals(action.toString()) && currentReadMeta != null) {
-            Activity activity = Utils.getActivity();
-            Object unit = unitValue();
-            if (activity != null && !activity.isFinishing() && unit != null) {
-                activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
-                        .setTitle("Offline audio export")
-                        .setMessage("Create a chapter-audio archive from the downloaded files, or remove the offline copy.")
-                        .setPositiveButton("Export chapter archive", (dialog, which) -> {
-                            ProgressDialog progress = new ProgressDialog(activity);
-                            progress.setTitle("Exporting chapters");
-                            progress.setMessage("Verifying and collecting downloaded audio…");
-                            progress.setIndeterminate(true);
-                            progress.setCancelable(false);
-                            progress.show();
-                            Utils.runOnBackgroundThread(() -> {
-                                try {
-                                    File directory = new File(activity.getFilesDir(), "elevenreader-exports");
-                                    File archive = exportReadMeta(activity.getApplicationContext(), currentReadMeta, directory);
-                                    Uri downloadsUri = copyToDownloads(activity, archive);
-                                    activity.runOnUiThread(() -> {
-                                        if (progress.isShowing()) progress.dismiss();
-                                        if (downloadsUri != null) {
-                                            Intent share = new Intent(Intent.ACTION_SEND);
-                                            share.setType("application/zip");
-                                            share.putExtra(Intent.EXTRA_STREAM, downloadsUri);
-                                            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                            activity.startActivity(Intent.createChooser(share, "Share audiobook export"));
-                                        } else {
-                                            new AlertDialog.Builder(activity)
-                                                    .setTitle("Export ready")
-                                                    .setMessage("Saved export: " + archive.getAbsolutePath())
-                                                    .setPositiveButton("OK", null).show();
-                                        }
-                                    });
-                                } catch (Throwable failure) {
-                                    activity.runOnUiThread(() -> {
-                                        if (progress.isShowing()) progress.dismiss();
-                                        new AlertDialog.Builder(activity)
-                                            .setTitle("Export failed")
-                                            .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
-                                            .setPositiveButton("OK", null).show();
-                                    });
-                                }
-                            });
-                        })
-                        .setNeutralButton("Remove download", (dialog, which) -> invokeOriginalCallback(callback, action))
-                        .setNegativeButton("Cancel", null)
-                        .show());
-                return unit;
-            }
+        String actionName = action == null ? "" : action.toString();
+        Activity activity = Utils.getActivity();
+        Object unit = unitValue();
+
+        if ("DOWNLOAD".equals(actionName) && currentReadMeta != null
+                && activity != null && !activity.isFinishing() && unit != null) {
+            activity.runOnUiThread(() -> showDownloadChoices(activity, callback, action));
+            return unit;
+        }
+
+        if ("REMOVE_DOWNLOAD".equals(actionName) && currentReadMeta != null
+                && activity != null && !activity.isFinishing() && unit != null) {
+            activity.runOnUiThread(() -> showExportChoices(activity, callback, action));
+            return unit;
+        }
+
+        if ("CANCEL_DOWNLOAD".equals(actionName)) {
+            autoExportPending = false;
+            autoExportReadId = null;
         }
         return invokeOriginalCallback(callback, action);
+    }
+
+    private static void showDownloadChoices(Activity activity, Object callback, Object downloadAction) {
+        if (activity.isFinishing()) return;
+        new AlertDialog.Builder(activity)
+                .setTitle("Download audiobook")
+                .setMessage("Use ElevenReader's normal offline download for every chapter, then automatically export the selected voice when it is ready.")
+                .setPositiveButton("Download & export", (dialog, which) -> {
+                    autoExportReadId = readIdOf(currentReadMeta);
+                    autoExportPending = autoExportReadId != null;
+                    invokeOriginalCallback(callback, downloadAction);
+                })
+                .setNeutralButton("Download only", (dialog, which) -> {
+                    autoExportPending = false;
+                    autoExportReadId = null;
+                    invokeOriginalCallback(callback, downloadAction);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static void showExportChoices(Activity activity, Object callback, Object removeAction) {
+        if (activity.isFinishing()) return;
+        new AlertDialog.Builder(activity)
+                .setTitle("Offline audio export")
+                .setMessage("Export the downloaded chapter audio, or remove the offline copy.")
+                .setPositiveButton("Export chapter archive", (dialog, which) -> beginExport(activity))
+                .setNeutralButton("Remove download", (dialog, which) -> invokeOriginalCallback(callback, removeAction))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static void beginExport(Activity activity) {
+        if (autoExportRunning || activity.isFinishing()) return;
+        autoExportRunning = true;
+        ProgressDialog progress = new ProgressDialog(activity);
+        progress.setTitle("Exporting chapters");
+        progress.setMessage("Verifying and collecting downloaded audio…");
+        progress.setIndeterminate(true);
+        progress.setCancelable(false);
+        progress.show();
+        Utils.runOnBackgroundThread(() -> {
+            try {
+                File directory = new File(activity.getFilesDir(), "elevenreader-exports");
+                File archive = exportReadMeta(activity.getApplicationContext(), currentReadMeta, directory);
+                Uri downloadsUri = copyToDownloads(activity, archive);
+                activity.runOnUiThread(() -> {
+                    autoExportRunning = false;
+                    if (progress.isShowing()) progress.dismiss();
+                    if (downloadsUri != null) {
+                        Intent share = new Intent(Intent.ACTION_SEND);
+                        share.setType("application/zip");
+                        share.putExtra(Intent.EXTRA_STREAM, downloadsUri);
+                        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        activity.startActivity(Intent.createChooser(share, "Share chapter archive"));
+                    } else {
+                        new AlertDialog.Builder(activity).setTitle("Export ready")
+                                .setMessage("Saved export: " + archive.getAbsolutePath())
+                                .setPositiveButton("OK", null).show();
+                    }
+                });
+            } catch (Throwable failure) {
+                activity.runOnUiThread(() -> {
+                    autoExportRunning = false;
+                    if (progress.isShowing()) progress.dismiss();
+                    new AlertDialog.Builder(activity).setTitle("Export failed")
+                            .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
+                            .setPositiveButton("OK", null).show();
+                });
+            }
+        });
+    }
+
+    private static String readIdOf(Object readMeta) {
+        try {
+            return (String) readMeta.getClass().getMethod("getReadId").invoke(readMeta);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean sameRead(String expected, Object readMeta) {
+        return expected != null && expected.equals(readIdOf(readMeta));
+    }
+
+    private static boolean isOfflineReady(Object readMeta) {
+        try {
+            Object offline = readMeta.getClass().getMethod("getOfflineReadData").invoke(readMeta);
+            Object status = offline == null ? null : offline.getClass().getMethod("getStatus").invoke(offline);
+            return status != null && "READY".equals(status.toString());
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static Object invokeOriginalCallback(Object callback, Object action) {
