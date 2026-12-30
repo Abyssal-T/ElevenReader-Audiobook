@@ -60,9 +60,9 @@ public final class OfflineAudioExportBridge {
             Object unit = unitValue();
             if (activity != null && !activity.isFinishing() && unit != null) {
                 activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
-                        .setTitle("Offline audiobook")
-                        .setMessage("Export the downloaded chapter audio, or remove the offline copy.")
-                        .setPositiveButton("Export audiobook", (dialog, which) -> {
+                        .setTitle("Offline audio export")
+                        .setMessage("Create a chapter-audio archive from the downloaded files, or remove the offline copy.")
+                        .setPositiveButton("Export chapter archive", (dialog, which) -> {
                             Utils.runOnBackgroundThread(() -> {
                                 try {
                                     File directory = new File(activity.getFilesDir(), "elevenreader-exports");
