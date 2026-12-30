@@ -77,7 +77,6 @@ public final class OfflineAudioExportBridge {
         }
         if (autoExportPending && currentReadMeta != null
                 && sameRead(autoExportReadId, currentReadMeta) && isOfflineReady(currentReadMeta)) {
-            clearPendingExport(activity);
             beginExport(activity);
         }
     }
@@ -157,7 +156,6 @@ public final class OfflineAudioExportBridge {
     private static void beginExport(Activity activity) {
         if (autoExportRunning || activity.isFinishing()) return;
         autoExportRunning = true;
-        clearPendingExport(activity);
         final Object readMetaForExport = currentReadMeta;
         ProgressDialog progress = new ProgressDialog(activity);
         progress.setTitle("Exporting chapters");
@@ -173,6 +171,7 @@ public final class OfflineAudioExportBridge {
                 if (downloadsUri != null) cleanupPrivateWorkspace(archive, readMetaForExport);
                 activity.runOnUiThread(() -> {
                     autoExportRunning = false;
+                    clearPendingExport(activity);
                     if (progress.isShowing()) progress.dismiss();
                     if (downloadsUri != null) {
                         Intent share = new Intent(Intent.ACTION_SEND);
@@ -189,6 +188,7 @@ public final class OfflineAudioExportBridge {
             } catch (Throwable failure) {
                 activity.runOnUiThread(() -> {
                     autoExportRunning = false;
+                    clearPendingExport(activity);
                     if (progress.isShowing()) progress.dismiss();
                     new AlertDialog.Builder(activity).setTitle("Export failed")
                             .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
