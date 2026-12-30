@@ -1,3 +1,7 @@
+extension {
+    name = "extensions/extension.mpe"
+}
+
 dependencies {
     compileOnly(libs.morphe.extensions.library)
 }
