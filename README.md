@@ -9,7 +9,7 @@ with book metadata and cover art.
 
 ## Current status
 
-This repository now contains the Morphe patch project, runtime extension, a first player-action hook, and a cache-to-chapter-archive exporter. The patch and runtime callback still require validation against the exact target APK. The app currently exports a chapter archive, not a finished M4B. The chaptered M4B assembler is available as a Python worker and has a Termux helper for local Android conversion; direct in-app M4B assembly is still unfinished.
+This repository contains the Morphe patch, runtime extension, player-action integration, alignment-aware chapter exporter, and local M4B assembly worker. The latest CI run passes the exporter regression suite and builds the Morphe bundle. The patch still needs to be applied to the exact target APK and tested on-device. The app exports a chapter archive; Termux performs the final local M4B conversion. Direct in-app M4B assembly is not included.
 
 See [PATCH_STATUS.md](PATCH_STATUS.md) for verified decompilation findings,
 current integration details, and remaining validation.
@@ -22,8 +22,10 @@ current integration details, and remaining validation.
 - Requires the chapter to be marked ready by ElevenReader and rejects DRM-protected chapters.
 - Verifies chapter output with SHA-256 and checkpoints completed chapters in an atomic manifest.
 - Processes a whole book serially with one selected voice and resumes verified chapters after interruption.
+- Preserves book title, author, narrator, genre, publication date, description, language, and available cover art in the final M4B.
+- Uses a streaming ZIP64-compatible archive path and cleans private staging files after a verified Downloads copy.
 
-The player patch adds a **Download & export** choice to the existing download action. It still calls ElevenReader's original offline downloader, waits for the book's READY state, and automatically exports the selected voice. Tapping an already-downloaded book offers Export / Remove / Cancel. The patch is built into the Morphe bundle, but still needs to be applied to the exact APK and tested on-device. The runtime collector uses ElevenReader's character-alignment arrays to trim MP3 chunks at chapter boundaries and refuses incomplete alignment coverage.
+The player patch adds a **Download & export** choice to the existing download action. It still calls ElevenReader's original offline downloader, persists the selected read and voice, and automatically exports when the book reaches READY. Pending requests survive process restarts and are rechecked when the app returns to the foreground. Tapping an already-downloaded book offers Export / Remove / Cancel. The runtime collector uses ElevenReader's character-alignment arrays to trim MP3 chunks at chapter boundaries and refuses incomplete alignment coverage.
 
 ## Build
 
@@ -41,8 +43,9 @@ Morphe bundle on pushes to `main`.
 ## Android M4B conversion
 
 The current player patch exports a `.elevenexport.zip` archive. For on-device
-conversion, install Termux from F-Droid, clone this repository in Termux, grant
-shared-storage access with `termux-setup-storage`, then run:
+conversion, install Termux from F-Droid, grant shared-storage access with
+`termux-setup-storage`, then run the helper. It clones the worker repository
+automatically if needed:
 
 ```sh
 termux-setup-storage
@@ -50,8 +53,9 @@ curl -fsSL https://raw.githubusercontent.com/Abyssal-T/ElevenReader-Audiobook/ma
 ```
 
 The helper installs Termux's local Python and FFmpeg packages if needed and
-writes the M4B beside the source archive. Set `BITRATE=64k` before running for
-smaller files, or use the default `96k` for a higher-bitrate audiobook. To
-delete the ZIP after the M4B has been successfully verified, set
-`DELETE_ARCHIVE_AFTER_SUCCESS=1` before running. No cloud TTS or paid service
-is involved.
+writes the M4B beside the source archive. The assembler has been tested with
+3,000 chapter entries, embeds chapter navigation and available cover art, and
+preserves book metadata. Set `BITRATE=64k` for smaller files or use the default
+`96k`. To delete the ZIP after the M4B has been successfully verified, run
+`curl -fsSL https://raw.githubusercontent.com/Abyssal-T/ElevenReader-Audiobook/main/worker/termux-assemble.sh | DELETE_ARCHIVE_AFTER_SUCCESS=1 bash -s -- ~/storage/downloads/BOOK.elevenexport.zip`.
+No cloud TTS or paid service is involved.
