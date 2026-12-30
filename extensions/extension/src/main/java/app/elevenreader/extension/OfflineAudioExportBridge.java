@@ -270,6 +270,15 @@ public final class OfflineAudioExportBridge {
         return stringGetter(readMeta, "getArticleImageUrl");
     }
 
+    private static boolean isTrustedCoverUrl(URL url) {
+        String host = url.getHost().toLowerCase(Locale.ROOT);
+        return "https".equalsIgnoreCase(url.getProtocol())
+                && (url.getPort() == -1 || url.getPort() == 443)
+                && (host.equals("elevenlabs.io") || host.endsWith(".elevenlabs.io")
+                || host.equals("elevenreader.io") || host.endsWith(".elevenreader.io")
+                || host.equals("storage.googleapis.com"));
+    }
+
     private static File downloadCover(Context context, String coverUrl, File directory) {
         if (coverUrl == null || coverUrl.trim().isEmpty()) return null;
         File jpg = new File(directory, "cover.jpg");
@@ -281,21 +290,29 @@ public final class OfflineAudioExportBridge {
         if (temp.exists()) temp.delete();
         try {
             URL url = new URL(coverUrl);
-            String host = url.getHost().toLowerCase(Locale.ROOT);
-            if (!"https".equalsIgnoreCase(url.getProtocol())
-                    || (url.getPort() != -1 && url.getPort() != 443)
-                    || !(host.equals("elevenlabs.io") || host.endsWith(".elevenlabs.io")
-                    || host.equals("elevenreader.io") || host.endsWith(".elevenreader.io")
-                    || host.equals("storage.googleapis.com"))) return null;
-            connection = (HttpURLConnection) url.openConnection();
-            connection.setConnectTimeout(10000);
-            connection.setReadTimeout(15000);
-            connection.setInstanceFollowRedirects(false);
-            connection.setRequestProperty("User-Agent", "ElevenReader-Audiobook-Exporter/1.0");
-            int response = connection.getResponseCode();
-            if (response < 200 || response >= 300) return null;
+            int response = -1;
+            for (int redirects = 0; redirects <= 3; redirects++) {
+                if (!isTrustedCoverUrl(url)) return null;
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setConnectTimeout(10000);
+                connection.setReadTimeout(15000);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestProperty("User-Agent", "ElevenReader-Audiobook-Exporter/1.0");
+                response = connection.getResponseCode();
+                if (response >= 300 && response < 400) {
+                    String location = connection.getHeaderField("Location");
+                    connection.disconnect();
+                    connection = null;
+                    if (location == null || redirects == 3) return null;
+                    url = new URL(url, location);
+                    continue;
+                }
+                break;
+            }
+            if (connection == null || response < 200 || response >= 300) return null;
             String type = connection.getContentType();
-            boolean isJpeg = type != null && (type.toLowerCase(Locale.ROOT).contains("image/jpeg") || type.toLowerCase(Locale.ROOT).contains("image/jpg"));
+            boolean isJpeg = type != null && (type.toLowerCase(Locale.ROOT).contains("image/jpeg")
+                    || type.toLowerCase(Locale.ROOT).contains("image/jpg"));
             boolean isPng = type != null && type.toLowerCase(Locale.ROOT).contains("image/png");
             if (!isJpeg && !isPng) return null;
             long length = connection.getContentLengthLong();
@@ -315,9 +332,15 @@ public final class OfflineAudioExportBridge {
             }
             byte[] prefix = readPrefix(temp, 8);
             if (isJpeg && (prefix.length < 3 || (prefix[0] & 0xff) != 0xff
-                    || (prefix[1] & 0xff) != 0xd8 || (prefix[2] & 0xff) != 0xff)) return null;
+                    || (prefix[1] & 0xff) != 0xd8 || (prefix[2] & 0xff) != 0xff)) {
+                temp.delete();
+                return null;
+            }
             if (isPng && (prefix.length < 8 || prefix[0] != (byte) 0x89 || prefix[1] != 0x50
-                    || prefix[2] != 0x4e || prefix[3] != 0x47)) return null;
+                    || prefix[2] != 0x4e || prefix[3] != 0x47)) {
+                temp.delete();
+                return null;
+            }
             File target = isJpeg ? jpg : png;
             moveReplacing(temp, target);
             return target;
