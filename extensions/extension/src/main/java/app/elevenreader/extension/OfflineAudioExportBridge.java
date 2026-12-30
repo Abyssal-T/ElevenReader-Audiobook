@@ -502,6 +502,9 @@ public final class OfflineAudioExportBridge {
             throw new IOException("Could not create export directory.");
         }
 
+        if (!isSafePathSegment(readId) || !isSafePathSegment(voiceId)) {
+            throw new IOException("Invalid book or voice identifier.");
+        }
         File filesDir = context.getFilesDir();
         File cacheRoot = new File(filesDir, "audiodata-v1");
         File cache = new File(new File(cacheRoot, readId), voiceId);
@@ -957,6 +960,11 @@ public final class OfflineAudioExportBridge {
             if (children != null) for (File child : children) deleteRecursively(child);
         }
         file.delete();
+    }
+
+    private static boolean isSafePathSegment(String value) {
+        return value != null && !value.isEmpty() && !".".equals(value) && !"..".equals(value)
+                && value.indexOf('/') < 0 && value.indexOf('\\') < 0;
     }
 
     private static String safeBookName(String value) {
