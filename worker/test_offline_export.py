@@ -84,7 +84,7 @@ def make_many_chapter_archive(path: Path, count: int) -> None:
                 archive.write(audio, filename)
             archive.writestr(
                 "export-manifest.properties",
-                "\\n".join(properties) + "\\n"
+                "\n".join(properties) + "\n"
             )
 
 class OfflineExportTests(unittest.TestCase):
