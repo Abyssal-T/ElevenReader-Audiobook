@@ -3,7 +3,8 @@ extension {
 }
 
 dependencies {
-    compileOnly(libs.morphe.extensions.library)
+    // Compile against shared helpers without duplicating them in extension.mpe.
+    compileOnly(project(":extensions:shared:library"))
 }
 
 android {
