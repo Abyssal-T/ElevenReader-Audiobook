@@ -120,6 +120,7 @@ def assemble_m4b(
     source_audio_path: str | Path | None = None,
     continuation_start_chapter_ordinal: int | None = None,
     continuation_starts_mid_chapter: bool = False,
+    cover_image_path: str | Path | None = None,
 ) -> dict[str, Any]:
     if not segments:
         raise M4BAssemblyError("At least one verified generated audio segment is required.")
@@ -131,6 +132,9 @@ def assemble_m4b(
     source_path = Path(source_audio_path).resolve() if source_audio_path else None
     if source_path is not None and not source_path.is_file():
         raise M4BAssemblyError("The original source audiobook is missing.")
+    cover_path = Path(cover_image_path).resolve() if cover_image_path else None
+    if cover_path is not None and not cover_path.is_file():
+        raise M4BAssemblyError("The supplied cover image is missing.")
     ordered = sorted(segments, key=lambda item: (int(item["chapter_ordinal"]), int(item["segment_ordinal"])))
     chapter_ids: list[str] = []
     grouped: dict[str, list[dict[str, Any]]] = {}
@@ -318,14 +322,22 @@ def assemble_m4b(
 
         try:
             if source_path is None:
-                _run([
+                command = [
                     ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                     "-f", "concat", "-safe", "0", "-i", str(concat_file),
                     "-i", str(metadata_file),
-                    "-map", "0:a:0", "-map_metadata", "1", "-map_chapters", "1",
+                ]
+                if cover_path is not None:
+                    command.extend(["-i", str(cover_path)])
+                command.extend(["-map", "0:a:0"])
+                if cover_path is not None:
+                    command.extend(["-map", "2:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"])
+                command.extend([
+                    "-map_metadata", "1", "-map_chapters", "1",
                     "-ac", "1", "-ar", "24000", "-c:a", "aac", "-b:a", bitrate, "-movflags", "+faststart",
                     "-f", "ipod", str(temporary_output),
-                ], timeout=1800)
+                ])
+                _run(command, timeout=1800)
             else:
                 source_aac = work / "source-audio.aac"
                 generated_aac = work / "generated-audio.aac"
@@ -352,8 +364,10 @@ def assemble_m4b(
                 ]
                 if source_has_cover:
                     command.extend(["-i", str(source_path)])
+                elif cover_path is not None:
+                    command.extend(["-i", str(cover_path)])
                 command.extend(["-map", "0:a:0"])
-                if source_has_cover:
+                if source_has_cover or cover_path is not None:
                     command.extend(["-map", "2:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"])
                 command.extend([
                     "-map_metadata", "1", "-map_chapters", "1", "-c:a", "copy",
