@@ -19,7 +19,7 @@ Target: ElevenReader 1.7.42 (version code 1796682227), package
 
 ## What this repository scaffold does not claim
 
-The repository now includes a first offline MP3 chapter collector and a serial whole-book resume coordinator. They are buildable project components only; there is still no player UI hook, verified M4B muxer, or installable patched APK. The targeted JADX extraction is available and confirms exact Java signatures and the UI action flow, but it does not include Smali. Several coroutine bodies, including `startAllChapters`, `invoke`, and `invokeWithVoice`, failed JADX decompilation. The exact DEX method bodies and register layouts are therefore still unverified. Exact player/download fingerprints must be derived from matching 1.7.42 Smali, not guessed.
+The repository now includes a Morphe runtime extension module and a first player-action patch. The existing Downloaded action is routed to an Export / Remove / Cancel dialog; the export bridge reads the current ReadMeta, verifies that ElevenReader reports the offline book READY, and collects the app-private chapter cache into a checkpointed archive. This patch has not yet been validated against the target APK or on-device. The targeted JADX extraction is available and confirms exact Java signatures and the UI action flow, but it does not include Smali. Several coroutine bodies, including `startAllChapters`, `invoke`, and `invokeWithVoice`, failed JADX decompilation. The exact DEX method bodies and register layouts are therefore still unverified. Exact player/download fingerprints must be derived from matching 1.7.42 Smali, not guessed.
 
 A patch fingerprint must be based on the actual 1.7.42 Smali instruction
 sequence. Do not invent a fingerprint from JADX Java or hook guessed method
@@ -48,16 +48,18 @@ These are signature-anchored candidate matches. They do not authorize injecting 
 ## Remaining implementation sequence
 
 
-1. Pin and fingerprint the 1.7.42 player action dispatch and download entry
-   points using matching Smali.
-2. Add an export action to the player action sheet without replacing or
-   bypassing ElevenReader's own download eligibility, credit, or plan checks.
-3. Observe offline chapter completion and resume from persisted chapter state.
-4. Validate chunk ordering, base64 decoding, MP3 frame boundaries, preroll
-   handling, and alignment metadata against real downloaded sample files.
-5. Finish validating M4B muxing with chapter metadata, cover art, and
-   resumable temporary output on real ElevenReader audio; synthetic CI tests are now present.
-6. Build the Morphe bundle and test it against the exact APK version.
+1. Validate the signature-anchored player-action fingerprints against the exact
+   1.7.42 APK and confirm the injected callback register/return behavior.
+2. Test the Export / Remove / Cancel dialog and its fallback behavior on device.
+3. Validate chapter boundaries, MP3 frame continuity, preroll handling, and
+   alignment metadata against real offline cache samples; the current collector
+   uses the app's absolute chunk-position filenames and final-chunk markers.
+4. Add direct M4B assembly on Android or a supported on-device assembly route;
+   the current extension writes a chapter archive and the Python worker builds
+   the chaptered AAC M4B.
+5. Verify cover art, chapter metadata, and resumable temporary output on real
+   ElevenReader audio.
+6. Build and apply the Morphe bundle to the exact 1.7.42 APK, then validate on device.
 
 ## Safety and account behavior
 
