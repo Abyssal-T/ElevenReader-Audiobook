@@ -23,7 +23,7 @@ current integration details, and remaining validation.
 - Verifies chapter output with SHA-256 and checkpoints completed chapters in an atomic manifest.
 - Processes a whole book serially with one selected voice and resumes verified chapters after interruption.
 
-The current player-action hook is built into the Morphe bundle, but it still needs to be applied to the exact APK and tested on-device. The runtime collector uses ElevenReader's character-alignment arrays to trim MP3 chunks at chapter boundaries; it refuses to emit a chapter when alignment coverage is incomplete.
+The player patch adds a **Download & export** choice to the existing download action. It still calls ElevenReader's original offline downloader, waits for the book's READY state, and automatically exports the selected voice. Tapping an already-downloaded book offers Export / Remove / Cancel. The patch is built into the Morphe bundle, but still needs to be applied to the exact APK and tested on-device. The runtime collector uses ElevenReader's character-alignment arrays to trim MP3 chunks at chapter boundaries and refuses incomplete alignment coverage.
 
 ## Build
 
