@@ -14,7 +14,7 @@ internal object DownloadActionHelperAddHandlersFingerprint : Fingerprint(
     name = "addHandlers",
     returnType = "V",
     parameters = listOf(
-        "Lio/elevenlabs/ui/components/ActionSpecBuilder$HandlerScope;",
+        "Lio/elevenlabs/ui/components/ActionSpecBuilder\$HandlerScope;",
         "Ldefpackage/kv3;"
     )
 )
