@@ -4,16 +4,15 @@ Morphe patch project targeting ElevenReader **1.7.42**.
 
 The intended feature is a player-integrated, resumable export of audio that the
 signed-in account has legitimately downloaded using ElevenReader's existing
-offline-download functionality. The output target is a chaptered M4B with
-book metadata and cover art.
+offline-download functionality. The final output target is a chaptered M4B
+with book metadata and cover art.
 
 ## Current status
 
-This repository now contains the initial Morphe/Gradle project scaffold and
-GitHub Actions build workflow. It now contains a first resumable offline-chapter extraction core and a whole-book coordinator. It does **not** yet contain the player-integrated patch, a verified M4B muxer, or an installable patched APK.
+This repository now contains the Morphe patch project, runtime extension, a first player-action hook, and a cache-to-chapter-archive exporter. The patch and runtime callback still require validation against the exact target APK. The app currently exports a chapter archive, not a finished M4B. The chaptered M4B assembler is available as a Python worker and has a Termux helper for local Android conversion; direct in-app M4B assembly is still unfinished.
 
-See [PATCH_STATUS.md](PATCH_STATUS.md) for confirmed decompilation findings,
-remaining bytecode requirements, and implementation sequence.
+See [PATCH_STATUS.md](PATCH_STATUS.md) for verified decompilation findings,
+current integration details, and remaining validation.
 
 ## Current implementation
 
@@ -38,3 +37,20 @@ Morphe bundle on pushes to `main`.
 - Preserve chapter order and alignment data.
 - Resume export from already completed local chapter downloads.
 - Do not bypass DRM, paywalls, credits, quotas, or server-side restrictions.
+
+## Android M4B conversion
+
+The current player patch exports a `.elevenexport.zip` archive. For on-device
+conversion, install Termux from F-Droid, clone this repository in Termux, grant
+shared-storage access with `termux-setup-storage`, then run:
+
+```sh
+git clone https://github.com/Abyssal-T/ElevenReader-Audiobook.git
+cd ElevenReader-Audiobook
+bash worker/termux-assemble.sh ~/storage/downloads/BOOK.elevenexport.zip
+```
+
+The helper installs Termux's local Python and FFmpeg packages if needed and
+writes the M4B into Downloads. Set `BITRATE=64k` before running for smaller
+files, or use the default `96k` for a higher-bitrate audiobook. No cloud TTS
+or paid service is involved.
