@@ -125,10 +125,12 @@ class OfflineExportTests(unittest.TestCase):
             with zipfile.ZipFile(source, "r") as original:
                 entries = {name: original.read(name) for name in original.namelist()}
             lines = entries["export-manifest.properties"].decode("ascii").splitlines()
-            first_name = lines[6].split("|")[1]
-            second = lines[7].split("|")
+            first_entry_index = next(i for i, line in enumerate(lines) if line.startswith("completed.0="))
+            second_entry_index = next(i for i, line in enumerate(lines) if line.startswith("completed.1="))
+            first_name = lines[first_entry_index].split("=", 1)[1].split("|")[1]
+            second = lines[second_entry_index].split("=", 1)[1].split("|")
             second[1] = first_name
-            lines[7] = "|".join(second)
+            lines[second_entry_index] = "completed.1=" + "|".join(second)
             entries["export-manifest.properties"] = ("\n".join(lines) + "\n").encode("ascii")
             with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as output:
                 for name, data in entries.items():
