@@ -2,6 +2,12 @@ package app.elevenreader.extension;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.content.Context;
 import android.util.Base64;
 
@@ -61,10 +67,21 @@ public final class OfflineAudioExportBridge {
                                 try {
                                     File directory = new File(activity.getFilesDir(), "elevenreader-exports");
                                     File archive = exportReadMeta(activity.getApplicationContext(), currentReadMeta, directory);
-                                    activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
-                                            .setTitle("Export ready")
-                                            .setMessage("Saved export: " + archive.getAbsolutePath())
-                                            .setPositiveButton("OK", null).show());
+                                    Uri downloadsUri = copyToDownloads(activity, archive);
+                                    activity.runOnUiThread(() -> {
+                                        if (downloadsUri != null) {
+                                            Intent share = new Intent(Intent.ACTION_SEND);
+                                            share.setType("application/zip");
+                                            share.putExtra(Intent.EXTRA_STREAM, downloadsUri);
+                                            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                            activity.startActivity(Intent.createChooser(share, "Share audiobook export"));
+                                        } else {
+                                            new AlertDialog.Builder(activity)
+                                                    .setTitle("Export ready")
+                                                    .setMessage("Saved export: " + archive.getAbsolutePath())
+                                                    .setPositiveButton("OK", null).show();
+                                        }
+                                    });
                                 } catch (Throwable failure) {
                                     activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
                                             .setTitle("Export failed")
@@ -262,6 +279,33 @@ public final class OfflineAudioExportBridge {
         }
         moveReplacing(archiveTemp, archive);
         return archive;
+    }
+
+    private static Uri copyToDownloads(Context context, File source) throws IOException {
+        if (Build.VERSION.SDK_INT < 29) return null;
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Downloads.DISPLAY_NAME, source.getName());
+        values.put(MediaStore.Downloads.MIME_TYPE, "application/zip");
+        values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+        values.put(MediaStore.Downloads.IS_PENDING, 1);
+        Uri uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        if (uri == null) throw new IOException("Could not create the Downloads export.");
+        try (FileInputStream input = new FileInputStream(source);
+             java.io.OutputStream output = context.getContentResolver().openOutputStream(uri, "w")) {
+            if (output == null) throw new IOException("Could not open the Downloads export.");
+            byte[] buffer = new byte[COPY_BUFFER];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            output.flush();
+        } catch (Throwable failure) {
+            context.getContentResolver().delete(uri, null, null);
+            if (failure instanceof IOException) throw (IOException) failure;
+            throw new IOException("Could not copy the export to Downloads.", failure);
+        }
+        ContentValues ready = new ContentValues();
+        ready.put(MediaStore.Downloads.IS_PENDING, 0);
+        context.getContentResolver().update(uri, ready, null, null);
+        return uri;
     }
 
     private static ChapterResult exportChapter(File cache, File destination, ChapterRow chapter)
