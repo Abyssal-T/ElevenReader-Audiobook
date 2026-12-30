@@ -78,25 +78,45 @@ def assemble_archive(archive: Path, output: Path, bitrate: str = "128k") -> dict
             raise M4BAssemblyError("Book title in export manifest is invalid.") from exc
         if not title:
             raise M4BAssemblyError("Book title is empty.")
-        total = int(props.get("totalChapters", "-1"))
-        count = int(props.get("completedCount", "-1"))
-        if total <= 0 or count != total:
+        if not props.get("readId", "").strip() or not props.get("voiceId", "").strip():
+            raise M4BAssemblyError("Book or voice identity is missing from the export manifest.")
+        try:
+            total = int(props.get("totalChapters", "-1"))
+            count = int(props.get("completedCount", "-1"))
+        except ValueError as exc:
+            raise M4BAssemblyError("Chapter counts in the export manifest are invalid.") from exc
+        if total <= 0 or total > 100_000 or count < 0 or count > total or count != total:
             raise M4BAssemblyError(
                 f"Whole-book export is incomplete: manifest has {count} of {total} chapters."
             )
 
         completed = []
+        seen_indices: set[int] = set()
+        seen_filenames: set[str] = set()
         for index in range(count):
             fields = props.get(f"completed.{index}", "").split("|")
             if len(fields) != 6:
                 raise M4BAssemblyError(f"Chapter checkpoint {index + 1} is malformed.")
-            chapter_index = int(fields[0])
+            try:
+                chapter_index = int(fields[0])
+                expected_size = int(fields[2])
+                chunk_count = int(fields[3])
+            except ValueError as exc:
+                raise M4BAssemblyError(f"Chapter checkpoint {index + 1} contains invalid numeric fields.") from exc
             filename = fields[1]
-            if Path(filename).name != filename or filename in {"", ".", ".."}:
+            if Path(filename).name != filename or filename in {"", ".", ".."} or "\\" in filename:
                 raise M4BAssemblyError("Chapter output filename is unsafe.")
-            expected_size = int(fields[2])
-            chunk_count = int(fields[3])
+            if filename in seen_filenames:
+                raise M4BAssemblyError("Chapter manifest contains duplicate output filenames.")
+            if chapter_index < 0 or chapter_index >= total or chapter_index in seen_indices:
+                raise M4BAssemblyError("Chapter manifest contains an invalid or duplicate chapter index.")
+            if expected_size <= 0 or chunk_count <= 0:
+                raise M4BAssemblyError(f"Chapter {chapter_index + 1} has invalid size or chunk count.")
             expected_hash = fields[4].lower()
+            if len(expected_hash) != 64 or any(ch not in "0123456789abcdef" for ch in expected_hash):
+                raise M4BAssemblyError(f"Chapter {chapter_index + 1} has an invalid SHA-256 digest.")
+            seen_indices.add(chapter_index)
+            seen_filenames.add(filename)
             try:
                 chapter_title = base64.b64decode(fields[5], validate=True).decode("utf-8").strip()
             except Exception as exc:
