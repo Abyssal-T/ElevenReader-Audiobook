@@ -19,11 +19,12 @@ Target: ElevenReader 1.7.42 (version code 1796682227), package
 
 ## What this repository scaffold does not claim
 
-The repository now includes a Morphe runtime extension module and a first player-action patch. The existing Downloaded action is routed to an Export / Remove / Cancel dialog; the export bridge reads the current ReadMeta, verifies that ElevenReader reports the offline book READY, and collects the app-private chapter cache into a checkpointed archive. This patch has not yet been validated against the target APK or on-device. The targeted JADX extraction is available and confirms exact Java signatures and the UI action flow, but it does not include Smali. Several coroutine bodies, including `startAllChapters`, `invoke`, and `invokeWithVoice`, failed JADX decompilation. The exact DEX method bodies and register layouts are therefore still unverified. Exact player/download fingerprints must be derived from matching 1.7.42 Smali, not guessed.
+The repository includes a Morphe runtime extension and a player-action patch. The existing Downloaded action is routed to an Export / Remove / Cancel dialog. The extension reads the current `ReadMeta`, verifies that ElevenReader reports the offline book READY, reads the selected voice ID, and collects the app-private cache into a checkpointed chapter archive. Each chapter checkpoint is SHA-256 verified and committed immediately; verified chapters are skipped on resume. The runtime collector uses the app's `chars` and `charDurationsMs` alignment arrays to trim chunks at chapter boundaries using the same 26.122 ms / 417-byte calculation found in ElevenReader's `sliceChunk` method. It refuses incomplete or non-contiguous character coverage. The Morphe bundle and extension DEX compile successfully. This patch has not yet been applied to the exact target APK or tested on-device. The targeted JADX extraction confirms the method signatures and UI action flow, but it does not include Smali. Coroutine bodies such as `startAllChapters` still failed JADX decompilation; DEX register layouts and runtime behavior remain unverified.
 
-A patch fingerprint must be based on the actual 1.7.42 Smali instruction
-sequence. Do not invent a fingerprint from JADX Java or hook guessed method
-descriptors.
+The current fingerprints use exact class and method descriptors observed in
+JADX. They are signature-anchored candidates, not yet DEX-verified. Before
+shipping, apply the patch to the exact 1.7.42 APK and confirm that both methods
+match and that the injected instructions preserve the callback behavior.
 
 ## Verified 1.7.42 method anchors
 
@@ -52,8 +53,9 @@ These are signature-anchored candidate matches. They do not authorize injecting 
    1.7.42 APK and confirm the injected callback register/return behavior.
 2. Test the Export / Remove / Cancel dialog and its fallback behavior on device.
 3. Validate chapter boundaries, MP3 frame continuity, preroll handling, and
-   alignment metadata against real offline cache samples; the current collector
-   uses the app's absolute chunk-position filenames and final-chunk markers.
+   alignment metadata against real offline cache samples. The runtime collector
+   now uses alignment character counts and durations to trim first/last chunks;
+   it still needs validation with real saved chapter files.
 4. Direct M4B assembly is not yet in the extension. The current extension writes
    a chapter archive; the Python/FFmpeg worker builds the chaptered AAC M4B, and
    `worker/termux-assemble.sh` provides a local Android/Termux conversion path.
