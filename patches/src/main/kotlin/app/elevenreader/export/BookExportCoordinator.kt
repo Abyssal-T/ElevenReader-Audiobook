@@ -71,7 +71,7 @@ class BookExportCoordinator(private val collector: OfflineChapterAudioCollector)
                 completed[chapter.index] = result
                 collector.writeManifest(outputDirectory, bookTitle, readId, voiceId, completed.values.toList(), ordered.size)
                 onProgress(Progress(completed.size, ordered.size, chapter.index, failed.size, skipped))
-            } catch (t: Throwable) {
+            } catch (t: Exception) {
                 if (t is CancellationException) throw t
                 failed += chapter.index
                 onProgress(Progress(completed.size, ordered.size, chapter.index, failed.size, skipped))
