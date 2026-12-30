@@ -78,6 +78,22 @@ def assemble_archive(archive: Path, output: Path, bitrate: str = "128k") -> dict
             raise M4BAssemblyError("Book title in export manifest is invalid.") from exc
         if not title:
             raise M4BAssemblyError("Book title is empty.")
+
+        def optional_metadata(key: str) -> str:
+            encoded = props.get(key, "").strip()
+            if not encoded:
+                return ""
+            try:
+                return base64.b64decode(encoded, validate=True).decode("utf-8").strip()
+            except Exception as exc:
+                raise M4BAssemblyError(f"{key} metadata is invalid.") from exc
+
+        author = optional_metadata("bookAuthor")
+        narrator = optional_metadata("bookNarrator")
+        language = optional_metadata("bookLanguage")
+        genre = optional_metadata("bookGenre")
+        publication_date = optional_metadata("bookPublicationDate")
+        description = optional_metadata("bookDescription")
         if not props.get("readId", "").strip() or not props.get("voiceId", "").strip():
             raise M4BAssemblyError("Book or voice identity is missing from the export manifest.")
         try:
@@ -153,9 +169,21 @@ def assemble_archive(archive: Path, output: Path, bitrate: str = "128k") -> dict
                 "sha256": digest,
             })
         cover = next((p for p in (work / "cover.jpg", work / "cover.jpeg", work / "cover.png") if p.is_file()), None)
+        metadata = {"title": title, "album": title, "genre": genre or "Audiobook"}
+        if author:
+            metadata["artist"] = author
+        if narrator:
+            metadata["composer"] = narrator
+            metadata["performer"] = narrator
+        if language:
+            metadata["language"] = language
+        if publication_date:
+            metadata["date"] = publication_date
+        if description:
+            metadata["comment"] = description
         return assemble_m4b(
             segments=segments,
-            metadata={"title": title, "album": title, "genre": "Audiobook"},
+            metadata=metadata,
             output_path=output,
             bitrate=bitrate,
             cover_image_path=cover,
