@@ -333,7 +333,7 @@ def assemble_m4b(
 
         metadata_file = work / "chapters.ffmeta"
         lines = [";FFMETADATA1"]
-        for field in ("title", "artist", "album", "genre", "date", "comment"):
+        for field in ("title", "artist", "album", "composer", "performer", "genre", "date", "comment"):
             value = metadata.get(field) or source_tags.get(field)
             if value:
                 lines.append(f"{field}={_escape_ffmetadata(str(value))}")
