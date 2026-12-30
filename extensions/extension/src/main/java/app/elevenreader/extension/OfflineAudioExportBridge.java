@@ -1,0 +1,329 @@
+package app.elevenreader.extension;
+
+import android.content.Context;
+import android.util.Base64;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Properties;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * Runtime-side exporter for audio already saved by ElevenReader's own offline
+ * download worker. This class never makes network requests and never changes
+ * offline eligibility, quotas, DRM state, or download status.
+ */
+public final class OfflineAudioExportBridge {
+    private static final int MAX_CHAPTERS = 100000;
+    private static final int COPY_BUFFER = 1024 * 1024;
+
+    private OfflineAudioExportBridge() {}
+
+    public static File exportOfflineBook(
+            Context context,
+            String readId,
+            String voiceId,
+            String bookTitle,
+            JSONArray chapters,
+            File outputDirectory
+    ) throws IOException, JSONException {
+        if (context == null) throw new IllegalArgumentException("Context is required.");
+        requireSafeSegment(readId, "readId");
+        requireSafeSegment(voiceId, "voiceId");
+        if (bookTitle == null || bookTitle.trim().isEmpty()) {
+            throw new IllegalArgumentException("Book title is required.");
+        }
+        if (chapters == null || chapters.length() < 1 || chapters.length() > MAX_CHAPTERS) {
+            throw new IllegalArgumentException("Invalid chapter list.");
+        }
+        if (outputDirectory == null) throw new IllegalArgumentException("Output directory is required.");
+        if (!outputDirectory.isDirectory() && !outputDirectory.mkdirs()) {
+            throw new IOException("Could not create export directory.");
+        }
+
+        File filesDir = context.getFilesDir();
+        File cacheRoot = new File(filesDir, "audiodata-v1");
+        File cache = new File(new File(cacheRoot, readId), voiceId);
+        if (!cache.getCanonicalFile().toPath().startsWith(cacheRoot.getCanonicalFile().toPath())
+                || !cache.isDirectory()) {
+            throw new IOException("ElevenReader offline audio cache is unavailable.");
+        }
+
+        List<ChapterRow> rows = new ArrayList<>(chapters.length());
+        Set<Integer> indices = new HashSet<>();
+        for (int i = 0; i < chapters.length(); i++) {
+            JSONObject item = chapters.getJSONObject(i);
+            int index = item.getInt("index");
+            String title = item.optString("title", "Chapter " + (index + 1));
+            long start = item.getLong("startingCharOffset");
+            long length = item.getLong("charCount");
+            boolean ready = item.optBoolean("offlineReady", false);
+            boolean drm = item.optBoolean("drmProtected", false);
+            if (index < 0 || index >= chapters.length() || !indices.add(index)) {
+                throw new IOException("Chapter indices must be unique and contiguous from zero.");
+            }
+            if (!ready) throw new IOException("Chapter " + (index + 1) + " is not READY in ElevenReader.");
+            if (drm) throw new IOException("DRM-protected chapter audio cannot be exported.");
+            if (start < 0 || length <= 0 || start > Long.MAX_VALUE - length) {
+                throw new IOException("Chapter " + (index + 1) + " has an invalid text range.");
+            }
+            rows.add(new ChapterRow(index, title, start, start + length));
+        }
+        Collections.sort(rows, Comparator.comparingInt(row -> row.index));
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.get(i).index != i) {
+                throw new IOException("Chapter list is not complete and contiguous.");
+            }
+        }
+
+        Properties manifest = new Properties();
+        manifest.setProperty("schema", "2");
+        manifest.setProperty("bookTitle", Base64.encodeToString(bookTitle.getBytes("UTF-8"), Base64.NO_WRAP));
+        manifest.setProperty("readId", readId);
+        manifest.setProperty("voiceId", voiceId);
+        manifest.setProperty("totalChapters", Integer.toString(rows.size()));
+
+        List<File> chapterFiles = new ArrayList<>(rows.size());
+        List<ChapterResult> results = new ArrayList<>(rows.size());
+        for (ChapterRow row : rows) {
+            ChapterResult result = exportChapter(cache, outputDirectory, row);
+            results.add(result);
+            chapterFiles.add(result.file);
+        }
+
+        manifest.setProperty("completedCount", Integer.toString(results.size()));
+        for (int i = 0; i < results.size(); i++) {
+            ChapterResult result = results.get(i);
+            String title = Base64.encodeToString(result.title.getBytes("UTF-8"), Base64.NO_WRAP);
+            manifest.setProperty("completed." + i, result.index + "|" + result.file.getName() + "|"
+                    + result.bytes + "|" + result.chunkCount + "|" + result.sha256 + "|" + title);
+        }
+
+        File manifestFile = new File(outputDirectory, "export-manifest.properties");
+        File manifestTemp = new File(outputDirectory, "export-manifest.properties.tmp");
+        try (FileOutputStream stream = new FileOutputStream(manifestTemp)) {
+            manifest.store(stream, "ElevenReader audiobook export checkpoint");
+            stream.getFD().sync();
+        }
+        moveReplacing(manifestTemp, manifestFile);
+
+        File archive = new File(outputDirectory, safeBookName(bookTitle) + ".elevenexport.zip");
+        File archiveTemp = new File(outputDirectory, archive.getName() + ".partial");
+        if (archiveTemp.exists() && !archiveTemp.delete()) {
+            throw new IOException("Could not clear partial archive.");
+        }
+        try (ZipOutputStream zip = new ZipOutputStream(
+                new BufferedOutputStream(new FileOutputStream(archiveTemp), COPY_BUFFER))) {
+            zip.setLevel(0);
+            addToZip(zip, manifestFile, "export-manifest.properties");
+            for (File chapter : chapterFiles) addToZip(zip, chapter, chapter.getName());
+        } catch (Throwable failure) {
+            archiveTemp.delete();
+            if (failure instanceof IOException) throw (IOException) failure;
+            throw new IOException("Could not create offline export archive.", failure);
+        }
+        if (archiveTemp.length() <= 0) {
+            archiveTemp.delete();
+            throw new IOException("Export archive is empty.");
+        }
+        moveReplacing(archiveTemp, archive);
+        return archive;
+    }
+
+    private static ChapterResult exportChapter(File cache, File destination, ChapterRow chapter)
+            throws IOException {
+        List<ChunkFile> chunks = new ArrayList<>();
+        File[] files = cache.listFiles();
+        if (files == null) throw new IOException("Could not list ElevenReader offline audio chunks.");
+        for (File file : files) {
+            String name = file.getName();
+            if (!name.endsWith("_chunk.json")) continue;
+            String number = name.substring(0, name.length() - "_chunk.json".length());
+            try {
+                long position = Long.parseLong(number);
+                if (position >= chapter.start && position < chapter.end && file.isFile()) {
+                    chunks.add(new ChunkFile(position, file));
+                }
+            } catch (NumberFormatException ignored) {
+                // Ignore unrelated files in the app-private cache directory.
+            }
+        }
+        Collections.sort(chunks, Comparator.comparingLong(chunk -> chunk.position));
+        if (chunks.isEmpty()) {
+            throw new IOException("No saved audio chunks found for chapter " + (chapter.index + 1) + ".");
+        }
+
+        String fileName = String.format(Locale.ROOT, "%04d-%s.mp3",
+                chapter.index + 1, safeBookName(chapter.title));
+        File target = new File(destination, fileName);
+        File temp = new File(destination, fileName + ".partial");
+        if (temp.exists() && !temp.delete()) throw new IOException("Could not clear partial chapter.");
+        int written = 0;
+        boolean finalSeen = false;
+        try (BufferedOutputStream output = new BufferedOutputStream(new FileOutputStream(temp), COPY_BUFFER)) {
+            for (ChunkFile chunk : chunks) {
+                JSONObject json = new JSONObject(readUtf8(chunk.file));
+                String payload = json.optString("audio", "");
+                if (payload.trim().isEmpty()) continue;
+                byte[] audio;
+                try {
+                    audio = Base64.decode(payload, Base64.DEFAULT);
+                } catch (IllegalArgumentException ex) {
+                    throw new IOException("Invalid audio payload in " + chunk.file.getName(), ex);
+                }
+                if (!isPlausibleMp3(audio)) {
+                    throw new IOException("Unrecognized MP3 payload in " + chunk.file.getName());
+                }
+                output.write(audio);
+                written++;
+                finalSeen |= json.optBoolean("isFinal", false);
+            }
+        } catch (Throwable failure) {
+            temp.delete();
+            if (failure instanceof IOException) throw (IOException) failure;
+            throw new IOException("Could not extract chapter " + (chapter.index + 1), failure);
+        }
+        if (written == 0 || !finalSeen || temp.length() == 0) {
+            temp.delete();
+            throw new IOException("Chapter " + (chapter.index + 1) + " is incomplete.");
+        }
+        moveReplacing(temp, target);
+        return new ChapterResult(chapter.index, chapter.title, target, target.length(), written, sha256(target));
+    }
+
+    private static String readUtf8(File file) throws IOException {
+        long length = file.length();
+        if (length <= 0 || length > 32L * 1024L * 1024L) {
+            throw new IOException("Invalid chunk JSON size: " + file.getName());
+        }
+        byte[] bytes = new byte[(int) length];
+        try (FileInputStream input = new FileInputStream(file)) {
+            int offset = 0;
+            while (offset < bytes.length) {
+                int count = input.read(bytes, offset, bytes.length - offset);
+                if (count < 0) throw new IOException("Truncated chunk JSON: " + file.getName());
+                offset += count;
+            }
+        }
+        return new String(bytes, "UTF-8");
+    }
+
+    private static void addToZip(ZipOutputStream zip, File source, String name) throws IOException {
+        ZipEntry entry = new ZipEntry(name);
+        zip.putNextEntry(entry);
+        try (FileInputStream input = new FileInputStream(source)) {
+            byte[] buffer = new byte[COPY_BUFFER];
+            int count;
+            while ((count = input.read(buffer)) != -1) zip.write(buffer, 0, count);
+        }
+        zip.closeEntry();
+    }
+
+    private static String sha256(File file) throws IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (FileInputStream input = new FileInputStream(file)) {
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+            }
+            StringBuilder result = new StringBuilder(64);
+            for (byte value : digest.digest()) result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+            return result.toString();
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IOException("SHA-256 is unavailable.", ex);
+        }
+    }
+
+    private static boolean isPlausibleMp3(byte[] bytes) {
+        if (bytes.length < 4) return false;
+        if (bytes[0] == 'I' && bytes[1] == 'D' && bytes[2] == '3') return true;
+        int first = bytes[0] & 0xff;
+        int second = bytes[1] & 0xff;
+        return first == 0xff && (second & 0xe0) == 0xe0;
+    }
+
+    private static void moveReplacing(File source, File target) throws IOException {
+        try {
+            Files.move(source.toPath(), target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static String safeBookName(String value) {
+        String safe = value == null ? "" : value.toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+        if (safe.length() > 64) safe = safe.substring(0, 64);
+        return safe.isEmpty() ? "chapter" : safe;
+    }
+
+    private static void requireSafeSegment(String value, String label) {
+        if (value == null || value.trim().isEmpty() || value.equals(".") || value.equals("..")
+                || value.contains("/") || value.contains("\\") || value.matches(".*[\\x00-\\x1f].*")) {
+            throw new IllegalArgumentException("Invalid " + label + ".");
+        }
+    }
+
+    private static final class ChapterRow {
+        final int index;
+        final String title;
+        final long start;
+        final long end;
+
+        ChapterRow(int index, String title, long start, long end) {
+            this.index = index;
+            this.title = title;
+            this.start = start;
+            this.end = end;
+        }
+    }
+
+    private static final class ChunkFile {
+        final long position;
+        final File file;
+
+        ChunkFile(long position, File file) {
+            this.position = position;
+            this.file = file;
+        }
+    }
+
+    private static final class ChapterResult {
+        final int index;
+        final String title;
+        final File file;
+        final long bytes;
+        final int chunkCount;
+        final String sha256;
+
+        ChapterResult(int index, String title, File file, long bytes, int chunkCount, String sha256) {
+            this.index = index;
+            this.title = title;
+            this.file = file;
+            this.bytes = bytes;
+            this.chunkCount = chunkCount;
+            this.sha256 = sha256;
+        }
+    }
+}
