@@ -1,7 +1,7 @@
 package app.elevenreader.export
 
 import java.io.File
-import kotlinx.coroutines.CancellationException
+import java.util.concurrent.CancellationException
 
 /**
  * Whole-book, one-voice coordinator. The patch adapter must invoke
