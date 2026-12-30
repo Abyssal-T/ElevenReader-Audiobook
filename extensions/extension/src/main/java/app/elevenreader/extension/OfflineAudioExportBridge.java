@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.ProgressDialog;
 import android.content.ContentValues;
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -52,16 +53,50 @@ public final class OfflineAudioExportBridge {
     private static volatile boolean autoExportPending;
     private static volatile boolean autoExportRunning;
     private static volatile String autoExportReadId;
+    private static final String PREFS_NAME = "elevenreader_audiobook_export";
+    private static final String PREF_PENDING = "pending";
+    private static final String PREF_READ_ID = "read_id";
 
     private OfflineAudioExportBridge() {}
 
     public static void setCurrentReadMeta(Object readMeta) {
         currentReadMeta = readMeta;
-        if (autoExportPending && !autoExportRunning && readMeta != null
-                && sameRead(autoExportReadId, readMeta) && isOfflineReady(readMeta)) {
-            autoExportPending = false;
-            Activity activity = Utils.getActivity();
-            if (activity != null && !activity.isFinishing()) beginExport(activity);
+        tryAutoExport(Utils.getActivity());
+    }
+
+    public static void onActivityResumed() {
+        tryAutoExport(Utils.getActivity());
+    }
+
+    private static void tryAutoExport(Activity activity) {
+        if (activity == null || activity.isFinishing() || autoExportRunning) return;
+        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (!autoExportPending) {
+            autoExportPending = preferences.getBoolean(PREF_PENDING, false);
+            autoExportReadId = preferences.getString(PREF_READ_ID, null);
+        }
+        if (autoExportPending && currentReadMeta != null
+                && sameRead(autoExportReadId, currentReadMeta) && isOfflineReady(currentReadMeta)) {
+            clearPendingExport(activity);
+            beginExport(activity);
+        }
+    }
+
+    private static void persistPendingExport(Context context, String readId) {
+        autoExportReadId = readId;
+        autoExportPending = readId != null;
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(PREF_PENDING, autoExportPending)
+                .putString(PREF_READ_ID, readId)
+                .apply();
+    }
+
+    private static void clearPendingExport(Context context) {
+        autoExportPending = false;
+        autoExportReadId = null;
+        if (context != null) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                    .remove(PREF_PENDING).remove(PREF_READ_ID).apply();
         }
     }
 
@@ -83,10 +118,7 @@ public final class OfflineAudioExportBridge {
             return unit;
         }
 
-        if ("CANCEL_DOWNLOAD".equals(actionName)) {
-            autoExportPending = false;
-            autoExportReadId = null;
-        }
+        if ("CANCEL_DOWNLOAD".equals(actionName)) clearPendingExport(activity);
         return invokeOriginalCallback(callback, action);
     }
 
@@ -96,17 +128,12 @@ public final class OfflineAudioExportBridge {
                 .setTitle("Download audiobook")
                 .setMessage("Use ElevenReader's normal offline download for every chapter, then automatically export the selected voice when it is ready.")
                 .setPositiveButton("Download & export", (dialog, which) -> {
-                    autoExportReadId = readIdOf(currentReadMeta);
-                    autoExportPending = autoExportReadId != null;
+                    persistPendingExport(activity, readIdOf(currentReadMeta));
                     invokeOriginalCallback(callback, downloadAction);
-                    if (autoExportPending && isOfflineReady(currentReadMeta)) {
-                        autoExportPending = false;
-                        beginExport(activity);
-                    }
+                    tryAutoExport(activity);
                 })
                 .setNeutralButton("Download only", (dialog, which) -> {
-                    autoExportPending = false;
-                    autoExportReadId = null;
+                    clearPendingExport(activity);
                     invokeOriginalCallback(callback, downloadAction);
                 })
                 .setNegativeButton("Cancel", null)
@@ -120,8 +147,7 @@ public final class OfflineAudioExportBridge {
                 .setMessage("Export the downloaded chapter audio, or remove the offline copy.")
                 .setPositiveButton("Export chapter archive", (dialog, which) -> beginExport(activity))
                 .setNeutralButton("Remove download", (dialog, which) -> {
-                    autoExportPending = false;
-                    autoExportReadId = null;
+                    clearPendingExport(activity);
                     invokeOriginalCallback(callback, removeAction);
                 })
                 .setNegativeButton("Cancel", null)
@@ -131,8 +157,7 @@ public final class OfflineAudioExportBridge {
     private static void beginExport(Activity activity) {
         if (autoExportRunning || activity.isFinishing()) return;
         autoExportRunning = true;
-        autoExportPending = false;
-        autoExportReadId = null;
+        clearPendingExport(activity);
         final Object readMetaForExport = currentReadMeta;
         ProgressDialog progress = new ProgressDialog(activity);
         progress.setTitle("Exporting chapters");
