@@ -19,11 +19,7 @@ Target: ElevenReader 1.7.42 (version code 1796682227), package
 
 ## What this repository scaffold does not claim
 
-The repository now includes a first offline MP3 chapter collector and a serial whole-book resume coordinator. They are buildable project components only; there is still no player UI hook, verified M4B muxer, or installable patched APK. The supplied targeted
-extraction is JADX Java only. The earlier anonymized Smali subset covers
-download/storage internals, but does not provide the player Compose action
-handler bytecode or the exact UI injection point. Several coroutine methods
-also failed JADX decompilation.
+The repository now includes a first offline MP3 chapter collector and a serial whole-book resume coordinator. They are buildable project components only; there is still no player UI hook, verified M4B muxer, or installable patched APK. The currently accessible attachment is a targeted JADX Java extraction only. It does not include the player Compose action-handler Smali or the complete APK/decompiler archive. Several coroutine methods failed JADX decompilation. Exact player/download fingerprints must be derived from the matching 1.7.42 Smali, not guessed.
 
 A patch fingerprint must be based on the actual 1.7.42 Smali instruction
 sequence. Do not invent a fingerprint from JADX Java or hook guessed method
@@ -33,6 +29,9 @@ descriptors.
 
 - `OfflineChapterAudioCollector`: reads the existing per-read/per-voice offline cache, selects chunks using the chapter's absolute character range, decodes the stored MP3 payload, checks for the final chunk, writes a chapter MP3, and computes SHA-256.
 - Atomic `export-manifest.properties` checkpoint with read/voice identity and file-hash verification.
+- Streaming Zip64 archive writer for complete books; chapter audio is copied in bounded 1 MiB blocks without loading the book into RAM.
+- Offline archive assembler accepts large archives up to a 64 GiB safety ceiling, streams SHA-256 verification, rejects missing chapter indices, and writes AAC M4B chapter navigation.
+- CI regression tests cover incomplete chapter manifests, unsafe archive paths, streaming hashes, and a complete two-chapter M4B build.
 - `BookExportCoordinator`: serial whole-book orchestration, one voice ID for the entire job, per-chapter checkpointing, resume, and failure isolation. The caller must supply an adapter to ElevenReader's existing offline-download flow; no private API or credential logic is included.
 
 ## Remaining implementation sequence
@@ -45,8 +44,8 @@ descriptors.
 3. Observe offline chapter completion and resume from persisted chapter state.
 4. Validate chunk ordering, base64 decoding, MP3 frame boundaries, preroll
    handling, and alignment metadata against real downloaded sample files.
-5. Implement and test MP4/M4B muxing with chapter metadata, cover art, and
-   resumable temporary output.
+5. Finish validating M4B muxing with chapter metadata, cover art, and
+   resumable temporary output on real ElevenReader audio; synthetic CI tests are now present.
 6. Build the Morphe bundle and test it against the exact APK version.
 
 ## Safety and account behavior
