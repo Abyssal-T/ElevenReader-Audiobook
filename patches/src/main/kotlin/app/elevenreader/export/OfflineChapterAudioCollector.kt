@@ -1,21 +1,20 @@
 package app.elevenreader.export
 
-import android.content.Context
-import android.util.Base64
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.Locale
+import java.util.Properties
 
 /**
- * Reads only audio files already written by ElevenReader's offline downloader.
- * The caller must supply the existing offline READY and DRM state.
+ * Reads only files already written by ElevenReader's offline downloader.
+ * The caller supplies the app-private files directory and existing READY/DRM state.
  */
-class OfflineChapterAudioCollector(private val context: Context) {
+class OfflineChapterAudioCollector(private val filesDir: File) {
     data class Chapter(
         val index: Int,
         val title: String,
@@ -27,7 +26,7 @@ class OfflineChapterAudioCollector(private val context: Context) {
     )
     data class Result(val chapterIndex: Int, val output: File, val bytes: Long, val chunkCount: Int, val sha256: String)
 
-    private val root get() = File(context.filesDir, "audiodata-v1")
+    private val root get() = File(filesDir, "audiodata-v1")
 
     @Synchronized
     fun exportChapter(readId: String, voiceId: String, chapter: Chapter, destination: File): Result {
@@ -36,24 +35,25 @@ class OfflineChapterAudioCollector(private val context: Context) {
         require(chapter.index >= 0)
         check(chapter.offlineReady) { "Chapter ${chapter.index + 1} is not READY in ElevenReader." }
         check(!chapter.drmProtected) { "DRM-protected chapters cannot be exported." }
+        require(chapter.startingCharOffset >= 0L && chapter.charCount > 0L) { "Invalid chapter character range." }
 
         val cache = File(File(root, readId), voiceId)
         check(cache.canonicalFile.toPath().startsWith(root.canonicalFile.toPath())) { "Invalid offline cache path." }
         check(cache.isDirectory) { "ElevenReader offline audio directory is missing." }
-
         val chapterEnd = Math.addExact(chapter.startingCharOffset, chapter.charCount)
-        require(chapter.startingCharOffset >= 0L && chapter.charCount > 0L) { "Invalid chapter character range." }
         val chunks = cache.listFiles()?.mapNotNull { file ->
             if (!file.name.endsWith("_chunk.json")) return@mapNotNull null
-            file.name.removeSuffix("_chunk.json").toLongOrNull()?.takeIf { it >= chapter.startingCharOffset && it < chapterEnd }?.let { it to file }
+            file.name.removeSuffix("_chunk.json").toLongOrNull()
+                ?.takeIf { it >= chapter.startingCharOffset && it < chapterEnd }
+                ?.let { it to file }
         }?.sortedBy { it.first } ?: emptyList()
-        check(chunks.isNotEmpty()) { "No offline audio chunks were found." }
+        check(chunks.isNotEmpty()) { "No offline audio chunks were found for this chapter range." }
 
         val finalFile = File(destination, chapterFileName(chapter.index, chapter.title))
         val checkpoint = verifyManifest(destination, readId, voiceId).firstOrNull { it.chapterIndex == chapter.index }
         if (checkpoint != null && checkpoint.output.name == finalFile.name) return checkpoint
-        if (finalFile.exists()) check(finalFile.delete()) { "Could not replace unverified chapter output." }
         if (!destination.exists()) check(destination.mkdirs()) { "Could not create export directory." }
+        if (finalFile.exists()) check(finalFile.delete()) { "Could not replace unverified chapter output." }
         val temp = File(destination, finalFile.name + ".partial")
         if (temp.exists()) check(temp.delete()) { "Could not clear stale partial chapter." }
 
@@ -62,14 +62,14 @@ class OfflineChapterAudioCollector(private val context: Context) {
         try {
             BufferedOutputStream(FileOutputStream(temp)).use { output ->
                 for ((_, file) in chunks) {
-                    val row = JSONObject(file.readText(Charsets.UTF_8))
-                    val payload = row.optString("audio", "")
+                    val json = file.readText(Charsets.UTF_8)
+                    val payload = AUDIO_FIELD.find(json)?.groupValues?.get(1).orEmpty()
                     if (payload.isBlank()) continue
-                    val bytes = Base64.decode(payload, Base64.DEFAULT)
+                    val bytes = Base64.getMimeDecoder().decode(payload)
                     require(isPlausibleMp3(bytes)) { "Chunk ${file.name} is not a recognizable MP3 payload." }
                     output.write(bytes)
                     written++
-                    if (row.optBoolean("isFinal", false)) finalSeen = true
+                    if (FINAL_FIELD.containsMatchIn(json)) finalSeen = true
                 }
             }
             check(written > 0) { "Chapter contains no audio payloads." }
@@ -83,48 +83,58 @@ class OfflineChapterAudioCollector(private val context: Context) {
         }
     }
 
-    /** Atomically checkpoint completed chapters after every chapter. */
+    /** Atomic Properties checkpoint, merged with previously verified chapters. */
     fun writeManifest(destination: File, bookTitle: String, readId: String, voiceId: String, results: List<Result>, totalChapters: Int) {
-        val merged = (verifyManifest(destination, readId, voiceId) + results).associateBy { it.chapterIndex }.values.sortedBy { it.chapterIndex }
-        val manifest = JSONObject()
-            .put("schema", 1).put("bookTitle", bookTitle).put("readId", readId)
-            .put("voiceId", voiceId).put("totalChapters", totalChapters)
-            .put("completed", JSONArray().apply {
-                merged.forEach { result ->
-                    put(JSONObject().put("index", result.chapterIndex).put("file", result.output.name)
-                        .put("bytes", result.bytes).put("chunks", result.chunkCount).put("sha256", result.sha256))
-                }
-            })
-        atomicWrite(File(destination, "export-manifest.json"), manifest.toString(2))
+        val merged = (verifyManifest(destination, readId, voiceId) + results)
+            .associateBy { it.chapterIndex }.values.sortedBy { it.chapterIndex }
+        val properties = Properties().apply {
+            setProperty("schema", "1")
+            setProperty("bookTitle", encode(bookTitle))
+            setProperty("readId", readId)
+            setProperty("voiceId", voiceId)
+            setProperty("totalChapters", totalChapters.toString())
+            setProperty("completedCount", merged.size.toString())
+            merged.forEachIndexed { index, result ->
+                setProperty("completed.$index", listOf(
+                    result.chapterIndex.toString(), result.output.name, result.bytes.toString(),
+                    result.chunkCount.toString(), result.sha256
+                ).joinToString("|"))
+            }
+        }
+        val target = File(destination, "export-manifest.properties")
+        val temp = File(destination, target.name + ".tmp")
+        FileOutputStream(temp).use { properties.store(it, "ElevenReader audiobook export checkpoint"); it.fd.sync() }
+        check(temp.renameTo(target)) { "Could not atomically update export manifest." }
     }
 
     fun verifyManifest(destination: File, readId: String? = null, voiceId: String? = null): List<Result> {
-        val file = File(destination, "export-manifest.json")
+        val file = File(destination, "export-manifest.properties")
         if (!file.isFile) return emptyList()
-        val root = JSONObject(file.readText(Charsets.UTF_8))
-        if (readId != null && root.optString("readId") != readId) return emptyList()
-        if (voiceId != null && root.optString("voiceId") != voiceId) return emptyList()
-        val rows = root.optJSONArray("completed") ?: return emptyList()
-        val valid = ArrayList<Result>(rows.length())
-        for (i in 0 until rows.length()) {
-            val row = rows.getJSONObject(i)
-            val name = row.getString("file")
+        val properties = Properties()
+        file.inputStream().use(properties::load)
+        if (readId != null && properties.getProperty("readId") != readId) return emptyList()
+        if (voiceId != null && properties.getProperty("voiceId") != voiceId) return emptyList()
+        val count = properties.getProperty("completedCount")?.toIntOrNull() ?: return emptyList()
+        if (count < 0 || count > 100_000) return emptyList()
+        val results = ArrayList<Result>(count)
+        for (index in 0 until count) {
+            val fields = properties.getProperty("completed.$index")?.split('|') ?: continue
+            if (fields.size != 5) continue
+            val chapterIndex = fields[0].toIntOrNull() ?: continue
+            val name = fields[1]
             requireSafeSegment(name, "manifest filename")
+            val bytes = fields[2].toLongOrNull() ?: continue
+            val chunks = fields[3].toIntOrNull() ?: continue
+            val expectedHash = fields[4]
             val audio = File(destination, name)
-            if (!audio.isFile || audio.length() != row.getLong("bytes")) continue
-            val digest = sha256(audio)
-            if (digest == row.getString("sha256")) {
-                valid += Result(row.getInt("index"), audio, audio.length(), row.getInt("chunks"), digest)
-            }
+            if (!audio.isFile || audio.length() != bytes) continue
+            val actualHash = sha256(audio)
+            if (actualHash == expectedHash) results += Result(chapterIndex, audio, bytes, chunks, actualHash)
         }
-        return valid.sortedBy { it.chapterIndex }
+        return results.sortedBy { it.chapterIndex }
     }
 
-    private fun atomicWrite(target: File, contents: String) {
-        val temp = File(target.parentFile, target.name + ".tmp")
-        FileOutputStream(temp).use { it.write(contents.toByteArray(Charsets.UTF_8)); it.fd.sync() }
-        check(temp.renameTo(target)) { "Could not atomically update ${target.name}." }
-    }
+    private fun encode(value: String) = Base64.getEncoder().encodeToString(value.toByteArray(StandardCharsets.UTF_8))
 
     private fun isPlausibleMp3(bytes: ByteArray): Boolean {
         if (bytes.size < 4) return false
@@ -151,5 +161,10 @@ class OfflineChapterAudioCollector(private val context: Context) {
     private fun requireSafeSegment(value: String, label: String) {
         require(value.isNotBlank() && value != "." && value != ".." &&
             value.none { it == '/' || it == '\\' || it.code < 0x20 }) { "Invalid $label." }
+    }
+
+    private companion object {
+        val AUDIO_FIELD = Regex("\\\"audio\\\"\\s*:\\s*\\\"([A-Za-z0-9+/=\\r\\n]+)\\\"")
+        val FINAL_FIELD = Regex("\\\"isFinal\\\"\\s*:\\s*true")
     }
 }
