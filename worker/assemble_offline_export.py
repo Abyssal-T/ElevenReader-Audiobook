@@ -12,6 +12,18 @@ import zipfile
 
 from m4b_assembler import M4BAssemblyError, assemble_m4b
 
+# 64 GiB leaves room for long audiobooks while still bounding hostile archives.
+MAX_ARCHIVE_UNCOMPRESSED_BYTES = 64 * 1024 * 1024 * 1024
+MAX_ARCHIVE_ENTRIES = 100_050
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
 
 def read_properties(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
@@ -28,7 +40,7 @@ def safe_extract(archive: Path, destination: Path) -> None:
     total = 0
     with zipfile.ZipFile(archive) as source:
         entries = source.infolist()
-        if len(entries) > 100_050:
+        if len(entries) > MAX_ARCHIVE_ENTRIES:
             raise M4BAssemblyError("Export archive contains too many files.")
         for entry in entries:
             target = (destination / entry.filename).resolve()
@@ -38,7 +50,7 @@ def safe_extract(archive: Path, destination: Path) -> None:
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             total += entry.file_size
-            if total > 4 * 1024 * 1024 * 1024:
+            if total > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
                 raise M4BAssemblyError("Export archive exceeds the 4 GiB processing limit.")
             target.parent.mkdir(parents=True, exist_ok=True)
             with source.open(entry) as input_stream, target.open("wb") as output_stream:
@@ -92,7 +104,7 @@ def assemble_archive(archive: Path, output: Path, bitrate: str = "128k") -> dict
             audio = work / filename
             if not audio.is_file() or audio.stat().st_size != expected_size:
                 raise M4BAssemblyError(f"Chapter {chapter_index + 1} audio is missing or truncated.")
-            digest = hashlib.sha256(audio.read_bytes()).hexdigest()
+            digest = sha256_file(audio)
             if digest != expected_hash or len(expected_hash) != 64:
                 raise M4BAssemblyError(f"Chapter {chapter_index + 1} failed SHA-256 verification.")
             if chunk_count <= 0 or not chapter_title:
@@ -102,6 +114,13 @@ def assemble_archive(archive: Path, output: Path, bitrate: str = "128k") -> dict
         completed.sort(key=lambda item: item[0])
         if len({item[0] for item in completed}) != count:
             raise M4BAssemblyError("Chapter indices are duplicated.")
+        expected_indices = list(range(total))
+        actual_indices = [item[0] for item in completed]
+        if actual_indices != expected_indices:
+            raise M4BAssemblyError(
+                "Chapter manifest is not a complete, contiguous sequence: "
+                f"expected {total} chapters starting at index 0."
+            )
         segments = []
         for ordinal, (source_index, chapter_title, audio, digest) in enumerate(completed):
             segments.append({
