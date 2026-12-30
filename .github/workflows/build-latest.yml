@@ -1,0 +1,34 @@
+name: Build latest Morphe bundle
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.4"
+      - name: Build latest patch bundle
+        run: gradle :patches:buildAndroid --no-daemon --stacktrace
+      - name: Upload latest bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: elevenreader-audiobook-morphe-latest
+          path: patches/build/libs/*.mpp
+          if-no-files-found: error
