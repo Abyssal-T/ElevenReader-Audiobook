@@ -84,7 +84,7 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
     }
 
     /** Prevent a resumed job from silently mixing books or changing its selected voice. */
-    fun requireManifestIdentity(destination: File, readId: String, voiceId: String) {
+    fun requireManifestIdentity(destination: File, readId: String, voiceId: String, totalChapters: Int? = null) {
         val file = File(destination, "export-manifest.properties")
         if (!file.isFile) return
         val properties = Properties()
@@ -94,12 +94,23 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
         check(savedReadId == readId && savedVoiceId == voiceId) {
             "This export folder is already assigned to a different book or voice. Use a new export folder to start another voice."
         }
+        if (totalChapters != null) {
+            val savedTotal = properties.getProperty("totalChapters")?.toIntOrNull()
+            check(savedTotal == totalChapters) {
+                "This export folder belongs to a book with a different chapter count. Use a new export folder."
+            }
+        }
     }
 
     /** Atomic Properties checkpoint, merged with previously verified chapters. */
     fun writeManifest(destination: File, bookTitle: String, readId: String, voiceId: String, results: List<Result>, totalChapters: Int) {
+        require(totalChapters in 1..100_000) { "Invalid chapter count." }
         val merged = (verifyManifest(destination, readId, voiceId) + results)
+            .filter { it.chapterIndex in 0 until totalChapters }
             .associateBy { it.chapterIndex }.values.sortedBy { it.chapterIndex }
+        require(merged.map { it.chapterIndex }.distinct().size == merged.size) {
+            "Export checkpoint contains duplicate chapter indices."
+        }
         val properties = Properties().apply {
             setProperty("schema", "2")
             setProperty("bookTitle", encode(bookTitle))
