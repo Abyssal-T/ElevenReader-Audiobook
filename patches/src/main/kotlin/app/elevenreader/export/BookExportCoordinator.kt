@@ -42,6 +42,10 @@ class BookExportCoordinator(private val collector: OfflineChapterAudioCollector)
         require(chapters.map { it.index }.distinct().size == chapters.size) { "Chapter indices must be unique." }
         require(chapters.all { it.index >= 0 && it.startingCharOffset >= 0L && it.charCount > 0L })
         val ordered = chapters.sortedBy { it.index }
+        require(ordered.map { it.index } == ordered.indices.toList()) {
+            "The supplied chapter list must be complete and indexed from zero."
+        }
+        collector.requireManifestIdentity(outputDirectory, readId, voiceId)
         if (!outputDirectory.exists()) check(outputDirectory.mkdirs())
 
         val requestedIndices = ordered.map { it.index }.toSet()
