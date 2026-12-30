@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -39,3 +39,22 @@ jobs:
             patches/build/libs/*.mpp
             patches-list.json
           if-no-files-found: error
+
+      # Publish the same tested output to GitHub Releases on main-branch pushes.
+      - name: Publish latest patch to GitHub Releases
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest ElevenReader Audiobook Morphe Patch
+          body: |
+            Rolling release of the latest successfully built Morphe patch bundle.
+
+            Download `elevenreader-audiobook-0.1.0.mpp` and import it with Morphe Manager.
+            This is a patch bundle, not a prepatched APK. See the README for compatibility and testing notes.
+          files: |
+            patches/build/libs/*.mpp
+            patches-list.json
+          overwrite_files: true
+          make_latest: true
+          fail_on_unmatched_files: true
