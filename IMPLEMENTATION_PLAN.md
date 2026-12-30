@@ -1,8 +1,9 @@
 # Implementation plan
 
-## Phase 0 — exact target and build baseline
-- Keep this project isolated from ReadAlong.
-- Build the unmodified Morphe template to establish a clean baseline.
+## Phase 0 — exact target and build baseline — completed
+- Kept this project isolated from ReadAlong.
+- Added the Morphe patch module, exact ElevenReader 1.7.42 compatibility target, runtime extension module, and GitHub Actions build.
+- The first baseline `.mpp` build passed; the updated hook + extension `.mpp` build also passed in GitHub Actions (run 52642361371).
 - Pin the inspected ElevenReader version (1.7.42) and collect exact DEX/smali fingerprints for the offline-download entry point, read selection, chunk cache reader, and chapter metadata.
 - Confirm the patch can identify the intended imported read without guessing from the currently playing item.
 
@@ -13,17 +14,16 @@
 - Track chapter-level progress and persist job state so process death does not lose the export queue.
 - First acceptance test: a small imported EPUB successfully completes every chapter using the user's normal account entitlement.
 
-## Phase 2 — durable chunk extraction
-- Read only completed offline chunk records.
-- Decode the app's audio payload using verified compatible routines.
-- Write each chunk to app-controlled durable storage immediately; write a manifest with chapter order, chunk order, alignment, voice ID, source read ID, and checksums.
-- Make writes atomic and idempotent; resume after app restart and detect missing/corrupt chunks.
-- Never delete ElevenReader's cache as part of export.
+## Phase 2 — durable chunk extraction — prototype implemented
+- The extension copies only completed `_chunk.json` and `.preroll.mp3` files from the native cache.
+- Copies are written atomically and are idempotent by comparing file size and modification time.
+- Per-chapter JSON sidecars record the offline read ID, chapter index, starting character offset, character count, and copied-file totals.
+- Remaining: add checksums, persist a complete source manifest, validate exact chapter-to-chunk mapping, and verify restart recovery.
 
-## Phase 3 — M4B assembly
-- Join chapter audio incrementally without loading the entire book into RAM.
-- Preserve chapter boundaries and alignment in a sidecar.
-- Write M4B chapter markers, title/author/album metadata, and cover image when available.
+## Phase 3 — M4B assembly — not implemented yet
+- Confirm the stored chunk payload codec and exact preroll ordering on a real downloaded chapter.
+- Build a streaming assembler that does not load the whole book into memory.
+- Preserve chapter boundaries and alignment, then write M4B chapter markers, metadata, and cover art.
 - Validate duration, audio continuity, chapter timestamps, and output integrity.
 
 ## Phase 4 — scale and resilience
