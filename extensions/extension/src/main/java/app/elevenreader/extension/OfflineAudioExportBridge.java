@@ -51,6 +51,10 @@ import app.morphe.extension.shared.Utils;
  * quotas, DRM state, or download status.
  */
 public final class OfflineAudioExportBridge {
+    public interface ExportProgressListener {
+        void onProgress(int completed, int total);
+    }
+
     private static final int MAX_CHAPTERS = 100000;
     private static final int COPY_BUFFER = 1024 * 1024;
     private static volatile Object currentReadMeta;
