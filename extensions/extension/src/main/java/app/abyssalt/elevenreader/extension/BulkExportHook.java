@@ -70,11 +70,18 @@ public final class BulkExportHook {
             return;
         }
 
-        final long readId = offlineReadId;
-        final int index = chapterIndex;
+        final long completedOfflineReadId = offlineReadId;
+        final int completedChapterIndex = chapterIndex;
+        final long completedStartOffset = state.startingCharOffset;
+        final long completedCharCount = state.chapterCharCount;
+        final Context appContext = state.context;
+        final String completedReadId = state.readId;
+        final String completedVoiceId = state.voiceId;
         EXPORT_QUEUE.execute(() -> {
             try {
-                mirrorCompletedChapter(state, readId, index);
+                ExportState snapshot = new ExportState(appContext, completedReadId, completedVoiceId);
+                snapshot.setChapter(completedChapterIndex, completedStartOffset, completedCharCount);
+                mirrorCompletedChapter(snapshot, completedOfflineReadId, completedChapterIndex);
             } catch (Throwable error) {
                 Log.e(TAG, "Failed to mirror completed offline chapter " + index, error);
             }
@@ -87,9 +94,10 @@ public final class BulkExportHook {
                 new File(new File(state.context.getFilesDir(), "audiodata-v1"), state.readId),
                 state.voiceId
         );
+        File exportRoot = state.context.getExternalFilesDir(null);
+        if (exportRoot == null) exportRoot = state.context.getFilesDir();
         File target = new File(
-                new File(new File(state.context.getExternalFilesDir(null),
-                        "ElevenReaderAudiobook"), safe(state.readId)),
+                new File(new File(exportRoot, "ElevenReaderAudiobook"), safe(state.readId)),
                 safe(state.voiceId)
         );
 
