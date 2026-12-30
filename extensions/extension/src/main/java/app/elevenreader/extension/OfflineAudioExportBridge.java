@@ -36,6 +36,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.zip.ZipEntry;
@@ -45,8 +46,9 @@ import app.morphe.extension.shared.Utils;
 
 /**
  * Runtime-side exporter for audio already saved by ElevenReader's own offline
- * download worker. This class never makes network requests and never changes
- * offline eligibility, quotas, DRM state, or download status.
+ * download worker. It only makes an optional, size-limited HTTPS request for
+ * cover art from ElevenLabs-owned hosts; it never changes offline eligibility,
+ * quotas, DRM state, or download status.
  */
 public final class OfflineAudioExportBridge {
     private static final int MAX_CHAPTERS = 100000;
@@ -276,10 +278,12 @@ public final class OfflineAudioExportBridge {
         if (png.isFile() && png.length() > 0) return png;
         HttpURLConnection connection = null;
         File temp = new File(directory, "cover.partial");
+        if (temp.exists()) temp.delete();
         try {
             URL url = new URL(coverUrl);
             String host = url.getHost().toLowerCase(Locale.ROOT);
             if (!"https".equalsIgnoreCase(url.getProtocol())
+                    || (url.getPort() != -1 && url.getPort() != 443)
                     || !(host.equals("elevenlabs.io") || host.endsWith(".elevenlabs.io")
                     || host.equals("elevenreader.io") || host.endsWith(".elevenreader.io")
                     || host.equals("storage.googleapis.com"))) return null;
