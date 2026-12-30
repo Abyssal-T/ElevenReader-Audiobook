@@ -20,7 +20,7 @@ The intended workflow is to use ElevenReader's own supported narration/offline-d
 
 ## Current status
 
-**Research and repository setup only. No working patch or installable APK has been produced.**
+**The first experimental Morphe bundle now builds successfully in GitHub Actions.** This is a patch bundle (`.mpp`), not a patched APK. It contains version-locked hooks around ElevenReader's offline chapter stream and chapter-ready callbacks, plus a runtime extension that mirrors completed chunk JSON/preroll files and records chapter character offsets. The fingerprints have not yet been applied to the uploaded APK, and on-device behavior is not yet verified.
 
 The inspected app contains a promising offline bulk-download path: `OfflineReadsService.downloadAllChapters(...)`, used by `DownloadReadUseCaseImpl.startAllChapters(...)`. Imported reads appear as normal read records, but eligibility for a real imported EPUB still needs on-device verification. Completed offline TTS chunks are stored in app-private storage as structured `EnrichedAudioChunk` JSON records with alignment and audio payloads.
 
