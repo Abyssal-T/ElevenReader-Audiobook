@@ -51,7 +51,7 @@ def safe_extract(archive: Path, destination: Path) -> None:
                 continue
             total += entry.file_size
             if total > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
-                raise M4BAssemblyError("Export archive exceeds the 4 GiB processing limit.")
+                raise M4BAssemblyError("Export archive exceeds the 64 GiB safety limit.")
             target.parent.mkdir(parents=True, exist_ok=True)
             with source.open(entry) as input_stream, target.open("wb") as output_stream:
                 while True:
