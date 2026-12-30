@@ -62,3 +62,28 @@ internal object OfflineReadsDownloaderDoWorkFingerprint : Fingerprint(
         "Ldefpackage/jz1;"
     )
 )
+
+
+internal object PlayerActionsDownloadTileFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/elements/echo/menu/PlayerActionsSheetKt;",
+    name = "DownloadTile",
+    returnType = "V",
+    parameters = listOf(
+        "Ldefpackage/xo8;",
+        "Lio/elevenlabs/domain/model/ReadMeta;",
+        "Lio/elevenlabs/ui/components/scaffolds/BottomSheetControl;",
+        "Ldefpackage/yv3;",
+        "Ldefpackage/ds1;",
+        "I"
+    )
+)
+
+internal object PlayerActionsDownloadTileClickFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/elements/echo/menu/PlayerActionsSheetKt;",
+    name = "DownloadTile\\$lambda\\$0\\$0",
+    returnType = "Ldefpackage/vta;",
+    parameters = listOf(
+        "Ldefpackage/yv3;",
+        "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/DownloadAction;"
+    )
+)
