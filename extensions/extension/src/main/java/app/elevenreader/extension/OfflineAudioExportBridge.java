@@ -145,6 +145,7 @@ public final class OfflineAudioExportBridge {
                 File directory = new File(activity.getFilesDir(), "elevenreader-exports");
                 File archive = exportReadMeta(activity.getApplicationContext(), readMetaForExport, directory);
                 Uri downloadsUri = copyToDownloads(activity, archive);
+                if (downloadsUri != null) cleanupPrivateWorkspace(archive, readMetaForExport);
                 activity.runOnUiThread(() -> {
                     autoExportRunning = false;
                     if (progress.isShowing()) progress.dismiss();
@@ -743,6 +744,31 @@ public final class OfflineAudioExportBridge {
         } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
             Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
         }
+    }
+
+    private static void cleanupPrivateWorkspace(File archive, Object readMeta) {
+        try {
+            String readId = readIdOf(readMeta);
+            Object offline = readMeta.getClass().getMethod("getOfflineReadData").invoke(readMeta);
+            String voiceId = (String) offline.getClass().getMethod("getVoiceId").invoke(offline);
+            if (readId != null && voiceId != null) {
+                File bookDirectory = new File(archive.getParentFile(),
+                        safeBookName(readId) + "-" + safeBookName(voiceId));
+                deleteRecursively(bookDirectory);
+            }
+            archive.delete();
+        } catch (Throwable ignored) {
+            // Cleanup is best-effort; the verified Downloads copy is already safe.
+        }
+    }
+
+    private static void deleteRecursively(File file) {
+        if (file == null || !file.exists()) return;
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) for (File child : children) deleteRecursively(child);
+        }
+        file.delete();
     }
 
     private static String safeBookName(String value) {
