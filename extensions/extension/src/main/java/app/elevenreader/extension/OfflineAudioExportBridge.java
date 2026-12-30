@@ -409,6 +409,7 @@ public final class OfflineAudioExportBridge {
             archiveTemp.delete();
             throw new IOException("Export archive is empty.");
         }
+        syncFile(archiveTemp);
         moveReplacing(archiveTemp, archive);
         return archive;
     }
@@ -622,6 +623,7 @@ public final class OfflineAudioExportBridge {
             temp.delete();
             throw new IOException("Extracted chapter " + (chapter.index + 1) + " is not a valid MP3 stream.");
         }
+        syncFile(temp);
         moveReplacing(temp, target);
         return new ChapterResult(chapter.index, chapter.title, target, target.length(), written, sha256(target));
     }
@@ -726,6 +728,12 @@ public final class OfflineAudioExportBridge {
         int first = bytes[0] & 0xff;
         int second = bytes[1] & 0xff;
         return first == 0xff && (second & 0xe0) == 0xe0;
+    }
+
+    private static void syncFile(File file) throws IOException {
+        try (FileOutputStream stream = new FileOutputStream(file, true)) {
+            stream.getFD().sync();
+        }
     }
 
     private static void moveReplacing(File source, File target) throws IOException {
