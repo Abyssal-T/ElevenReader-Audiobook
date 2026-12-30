@@ -45,9 +45,8 @@ conversion, install Termux from F-Droid, clone this repository in Termux, grant
 shared-storage access with `termux-setup-storage`, then run:
 
 ```sh
-git clone https://github.com/Abyssal-T/ElevenReader-Audiobook.git
-cd ElevenReader-Audiobook
-bash worker/termux-assemble.sh ~/storage/downloads/BOOK.elevenexport.zip
+termux-setup-storage
+curl -fsSL https://raw.githubusercontent.com/Abyssal-T/ElevenReader-Audiobook/main/worker/termux-assemble.sh | bash -s -- ~/storage/downloads/BOOK.elevenexport.zip
 ```
 
 The helper installs Termux's local Python and FFmpeg packages if needed and
