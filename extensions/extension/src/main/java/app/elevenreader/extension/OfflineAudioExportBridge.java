@@ -99,6 +99,10 @@ public final class OfflineAudioExportBridge {
                     autoExportReadId = readIdOf(currentReadMeta);
                     autoExportPending = autoExportReadId != null;
                     invokeOriginalCallback(callback, downloadAction);
+                    if (autoExportPending && isOfflineReady(currentReadMeta)) {
+                        autoExportPending = false;
+                        beginExport(activity);
+                    }
                 })
                 .setNeutralButton("Download only", (dialog, which) -> {
                     autoExportPending = false;
@@ -115,7 +119,11 @@ public final class OfflineAudioExportBridge {
                 .setTitle("Offline audio export")
                 .setMessage("Export the downloaded chapter audio, or remove the offline copy.")
                 .setPositiveButton("Export chapter archive", (dialog, which) -> beginExport(activity))
-                .setNeutralButton("Remove download", (dialog, which) -> invokeOriginalCallback(callback, removeAction))
+                .setNeutralButton("Remove download", (dialog, which) -> {
+                    autoExportPending = false;
+                    autoExportReadId = null;
+                    invokeOriginalCallback(callback, removeAction);
+                })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
@@ -123,6 +131,9 @@ public final class OfflineAudioExportBridge {
     private static void beginExport(Activity activity) {
         if (autoExportRunning || activity.isFinishing()) return;
         autoExportRunning = true;
+        autoExportPending = false;
+        autoExportReadId = null;
+        final Object readMetaForExport = currentReadMeta;
         ProgressDialog progress = new ProgressDialog(activity);
         progress.setTitle("Exporting chapters");
         progress.setMessage("Verifying and collecting downloaded audio…");
@@ -132,7 +143,7 @@ public final class OfflineAudioExportBridge {
         Utils.runOnBackgroundThread(() -> {
             try {
                 File directory = new File(activity.getFilesDir(), "elevenreader-exports");
-                File archive = exportReadMeta(activity.getApplicationContext(), currentReadMeta, directory);
+                File archive = exportReadMeta(activity.getApplicationContext(), readMetaForExport, directory);
                 Uri downloadsUri = copyToDownloads(activity, archive);
                 activity.runOnUiThread(() -> {
                     autoExportRunning = false;
