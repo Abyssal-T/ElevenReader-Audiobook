@@ -1,13 +1,11 @@
-dependencies {
-    // Package the shared runtime helpers into extensions/shared.mpe.
-    implementation(project(":extensions:shared:library"))
-}
+// Shared Morphe runtime helpers (Logger, Utils and settings classes).
+// This special extension bundles the published Morphe extensions library
+// into extensions/shared.mpe, which sharedExtensionPatch() injects.
 
-extension {
-    name = "extensions/shared.mpe"
+dependencies {
+    implementation(libs.morphe.extensions.library)
 }
 
 android {
-    // Shared runtime namespace used by Morphe's sharedExtensionPatch.
-    namespace = "app.morphe.extension.shared"
+    namespace = "app.morphe.extension"
 }
