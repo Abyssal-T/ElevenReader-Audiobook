@@ -193,7 +193,7 @@ class OfflineExportTests(unittest.TestCase):
             self.assertEqual(result["generated_chapter_count"], 2)
             probe = subprocess.run(
                 ["ffprobe", "-v", "error", "-show_entries",
-                 "format_tags=artist,composer,genre:stream_tags=language", "-of", "json", str(output)],
+                 "format_tags=artist,composer,genre:stream_tags=language:stream_disposition=attached_pic", "-of", "json", str(output)],
                 check=True, capture_output=True, text=True,
             )
             probe_data = json.loads(probe.stdout)
