@@ -297,7 +297,7 @@ public final class OfflineAudioExportBridge {
             throws IOException {
         String checkpoint = manifest.getProperty("completed." + row.index);
         if (checkpoint == null) return null;
-        String[] fields = checkpoint.split("\\\\|", 6);
+        String[] fields = checkpoint.split("\\|", 6);
         if (fields.length != 6) return null;
         try {
             int index = Integer.parseInt(fields[0]);
@@ -307,7 +307,7 @@ public final class OfflineAudioExportBridge {
             String digest = fields[4].toLowerCase(Locale.ROOT);
             String title = new String(Base64.decode(fields[5], Base64.DEFAULT), "UTF-8");
             if (index != row.index || fileName.isEmpty() || !new File(fileName).getName().equals(fileName)
-                    || fileName.contains("\\\\") || bytes <= 0 || chunks <= 0
+                    || fileName.contains("\\") || bytes <= 0 || chunks <= 0
                     || digest.length() != 64 || !digest.matches("[0-9a-f]{64}")) return null;
             File file = new File(directory, fileName);
             if (!file.getCanonicalFile().toPath().startsWith(directory.getCanonicalFile().toPath())
