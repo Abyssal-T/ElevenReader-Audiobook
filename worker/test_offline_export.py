@@ -156,6 +156,10 @@ class OfflineExportTests(unittest.TestCase):
             with self.assertRaisesRegex(M4BAssemblyError, "identity is missing"):
                 assemble_archive(archive_path, root / "out.m4b")
 
+    def test_large_books_skip_faststart_second_full_file_copy(self):
+        self.assertTrue(_should_faststart(15 * 60 * 60 * 1000, "96k"))
+        self.assertFalse(_should_faststart(450 * 60 * 60 * 1000, "96k"))
+
     def test_assembler_preserves_three_thousand_chapters(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
