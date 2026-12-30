@@ -210,7 +210,7 @@ class OfflineExportTests(unittest.TestCase):
                 stream.get("codec_type") == "video"
                 and stream.get("disposition", {}).get("attached_pic") == 1
                 for stream in probe_data.get("streams", [])
-            ))
+            ), msg=probe.stdout)
 
 
 if __name__ == "__main__":
