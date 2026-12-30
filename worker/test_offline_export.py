@@ -11,6 +11,7 @@ import wave
 import zipfile
 
 from assemble_offline_export import M4BAssemblyError, assemble_archive, safe_extract, sha256_file
+from m4b_assembler import _should_faststart
 
 
 def make_wav(path: Path, frequency: int, frame_count: int | None = None) -> None:
