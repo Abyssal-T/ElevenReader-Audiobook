@@ -2,6 +2,7 @@ package app.elevenreader.extension;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.ProgressDialog;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
@@ -63,12 +64,19 @@ public final class OfflineAudioExportBridge {
                         .setTitle("Offline audio export")
                         .setMessage("Create a chapter-audio archive from the downloaded files, or remove the offline copy.")
                         .setPositiveButton("Export chapter archive", (dialog, which) -> {
+                            ProgressDialog progress = new ProgressDialog(activity);
+                            progress.setTitle("Exporting chapters");
+                            progress.setMessage("Verifying and collecting downloaded audio…");
+                            progress.setIndeterminate(true);
+                            progress.setCancelable(false);
+                            progress.show();
                             Utils.runOnBackgroundThread(() -> {
                                 try {
                                     File directory = new File(activity.getFilesDir(), "elevenreader-exports");
                                     File archive = exportReadMeta(activity.getApplicationContext(), currentReadMeta, directory);
                                     Uri downloadsUri = copyToDownloads(activity, archive);
                                     activity.runOnUiThread(() -> {
+                                        if (progress.isShowing()) progress.dismiss();
                                         if (downloadsUri != null) {
                                             Intent share = new Intent(Intent.ACTION_SEND);
                                             share.setType("application/zip");
@@ -83,10 +91,13 @@ public final class OfflineAudioExportBridge {
                                         }
                                     });
                                 } catch (Throwable failure) {
-                                    activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
+                                    activity.runOnUiThread(() -> {
+                                        if (progress.isShowing()) progress.dismiss();
+                                        new AlertDialog.Builder(activity)
                                             .setTitle("Export failed")
                                             .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
-                                            .setPositiveButton("OK", null).show());
+                                            .setPositiveButton("OK", null).show();
+                                    });
                                 }
                             });
                         })
