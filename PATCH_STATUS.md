@@ -25,6 +25,17 @@ A patch fingerprint must be based on the actual 1.7.42 Smali instruction
 sequence. Do not invent a fingerprint from JADX Java or hook guessed method
 descriptors.
 
+## Verified 1.7.42 method anchors
+
+`OfflineDownloadFingerprints.kt` records exact class/method descriptors from the targeted JADX extraction for:
+- `DownloadActionHelper.addHandlers(HandlerScope, kv3)`
+- `DownloadReadUseCaseImpl.startAllChapters(String, String, long, boolean, Continuation)`
+- `OfflineReadsServiceImpl.downloadAllChapters(String, String, long, boolean, Continuation)`
+- `OfflineReadsDownloadWorker.doWork(Continuation)`
+- `OfflineReadsDownloader.doWork(long, VoiceExpressiveness, Continuation)`
+
+These are signature-anchored candidate matches. They do not authorize injecting into a method until the target APK confirms the method body and safe insertion point.
+
 ## Implemented in this repository
 
 - `OfflineChapterAudioCollector`: reads the existing per-read/per-voice offline cache, selects chunks using the chapter's absolute character range, decodes the stored MP3 payload, checks for the final chunk, writes a chapter MP3, and computes SHA-256.
