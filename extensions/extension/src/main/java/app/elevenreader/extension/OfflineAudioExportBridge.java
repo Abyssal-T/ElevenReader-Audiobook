@@ -47,7 +47,7 @@ import app.morphe.extension.shared.Utils;
 /**
  * Runtime-side exporter for audio already saved by ElevenReader's own offline
  * download worker. It only makes an optional, size-limited HTTPS request for
- * cover art from ElevenLabs-owned hosts; it never changes offline eligibility,
+ * cover art from trusted ElevenLabs/Google Storage hosts; it never changes offline eligibility,
  * quotas, DRM state, or download status.
  */
 public final class OfflineAudioExportBridge {
@@ -295,7 +295,7 @@ public final class OfflineAudioExportBridge {
             int response = connection.getResponseCode();
             if (response < 200 || response >= 300) return null;
             String type = connection.getContentType();
-            boolean isJpeg = type != null && type.toLowerCase(Locale.ROOT).contains("image/jpeg");
+            boolean isJpeg = type != null && (type.toLowerCase(Locale.ROOT).contains("image/jpeg") || type.toLowerCase(Locale.ROOT).contains("image/jpg"));
             boolean isPng = type != null && type.toLowerCase(Locale.ROOT).contains("image/png");
             if (!isJpeg && !isPng) return null;
             long length = connection.getContentLengthLong();
