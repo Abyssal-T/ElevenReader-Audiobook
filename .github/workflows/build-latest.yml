@@ -35,11 +35,25 @@ jobs:
 
       - name: Test large-book M4B assembly
         run: python3 -m unittest discover -s worker -p "test_*.py" -v
-      - name: Build required Morphe extensions and patch bundle
+      - name: Build Morphe patch bundle
+        run: ./gradlew clean :patches:generatePatchesList :patches:buildAndroid --no-daemon --stacktrace
+      - name: Verify required extension payloads are inside the bundle
         run: |
-          gradle :extensions:shared:assemble :extensions:extension:assemble --no-daemon --stacktrace
-          gradle :patches:generatePatchesList :patches:buildAndroid --no-daemon --stacktrace
-          echo 'Built shared and project extension packages before assembling the .mpp bundle.'
+          python3 - <<'PY'
+          import glob
+          import zipfile
+
+          bundles = glob.glob("patches/build/libs/patches-*.mpp")
+          if len(bundles) != 1:
+              raise SystemExit(f"Expected exactly one .mpp bundle, found: {bundles}")
+          required = {"extensions/shared.mpe", "extensions/extension.mpe"}
+          with zipfile.ZipFile(bundles[0]) as bundle:
+              names = set(bundle.namelist())
+          missing = sorted(required - names)
+          if missing:
+              raise SystemExit(f"Bundle is missing required Morphe extensions: {missing}")
+          print(f"Verified {bundles[0]} contains both required extension payloads.")
+          PY
       - name: Upload latest bundle
         uses: actions/upload-artifact@v4
         with:
