@@ -6,6 +6,7 @@ smali = "a68ae1212f"
 gson = "2.15.0"
 animalsniffer = "2.0.1"
 gummy-bears = "0.16.0"
+agp = "9.5.3"
 
 [libraries]
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
@@ -15,4 +16,5 @@ morphe-patches-library = { module = "io.github.morpheapp:morphe-patches-library"
 morphe-extensions-library = { module = "io.github.morpheapp:morphe-extensions-library", version.ref = "morphe-patches-library" }
 
 [plugins]
+android-library = { id = "com.android.library", version.ref = "agp" }
 animalsniffer = { id = "ru.vyarus.animalsniffer", version.ref = "animalsniffer" }
