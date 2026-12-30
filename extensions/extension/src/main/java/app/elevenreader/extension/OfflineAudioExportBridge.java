@@ -369,6 +369,8 @@ public final class OfflineAudioExportBridge {
         if (!bookDirectory.isDirectory() && !bookDirectory.mkdirs()) {
             throw new IOException("Could not create the book checkpoint directory.");
         }
+        List<ChunkFile> allChunks = listChunks(cache);
+        if (allChunks.isEmpty()) throw new IOException("No offline audio chunks were found for this book.");
         File manifestFile = new File(bookDirectory, "export-manifest.properties");
         Properties manifest = loadManifest(manifestFile, readId, voiceId, rows.size());
         java.util.TreeMap<Integer, ChapterResult> completed = new java.util.TreeMap<>();
@@ -376,7 +378,7 @@ public final class OfflineAudioExportBridge {
         for (ChapterRow row : rows) {
             ChapterResult result = verifyExistingChapter(bookDirectory, manifest, row);
             if (result == null) {
-                result = exportChapter(cache, bookDirectory, row);
+                result = exportChapter(bookDirectory, row, allChunks);
             }
             completed.put(row.index, result);
             writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
@@ -524,37 +526,46 @@ public final class OfflineAudioExportBridge {
         return uri;
     }
 
-    private static ChapterResult exportChapter(File cache, File destination, ChapterRow chapter)
-            throws IOException {
-        List<ChunkFile> chunks = new ArrayList<>();
+    private static List<ChunkFile> listChunks(File cache) throws IOException {
         File[] files = cache.listFiles();
         if (files == null) throw new IOException("Could not list ElevenReader offline audio chunks.");
+        List<ChunkFile> chunks = new ArrayList<>();
         for (File file : files) {
             String name = file.getName();
-            if (!name.endsWith("_chunk.json")) continue;
+            if (!name.endsWith("_chunk.json") || !file.isFile()) continue;
             String number = name.substring(0, name.length() - "_chunk.json".length());
             try {
-                long position = Long.parseLong(number);
-                if (position < chapter.end && file.isFile()) chunks.add(new ChunkFile(position, file));
+                chunks.add(new ChunkFile(Long.parseLong(number), file));
             } catch (NumberFormatException ignored) {
                 // Ignore unrelated files in the app-private cache directory.
             }
         }
         Collections.sort(chunks, Comparator.comparingLong(chunk -> chunk.position));
-        if (chunks.isEmpty()) {
-            throw new IOException("No saved audio chunks found for chapter " + (chapter.index + 1) + ".");
-        }
+        return chunks;
+    }
 
+    private static ChapterResult exportChapter(
+            File destination, ChapterRow chapter, List<ChunkFile> allChunks
+    ) throws IOException {
         String fileName = String.format(Locale.ROOT, "%04d-%s.mp3",
                 chapter.index + 1, safeBookName(chapter.title));
         File target = new File(destination, fileName);
         File temp = new File(destination, fileName + ".partial");
         if (temp.exists() && !temp.delete()) throw new IOException("Could not clear partial chapter.");
 
+        int low = 0;
+        int high = allChunks.size();
+        while (low < high) {
+            int middle = (low + high) >>> 1;
+            if (allChunks.get(middle).position <= chapter.start) low = middle + 1;
+            else high = middle;
+        }
+        int firstChunk = Math.max(0, low - 1);
         long coveredUntil = chapter.start;
         int written = 0;
         try (BufferedOutputStream output = new BufferedOutputStream(new FileOutputStream(temp), COPY_BUFFER)) {
-            for (ChunkFile chunk : chunks) {
+            for (int chunkIndex = firstChunk; chunkIndex < allChunks.size(); chunkIndex++) {
+                ChunkFile chunk = allChunks.get(chunkIndex);
                 if (chunk.position >= chapter.end) break;
                 JSONObject json = new JSONObject(readUtf8(chunk.file));
                 JSONObject alignment = json.optJSONObject("alignment");
