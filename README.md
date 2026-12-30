@@ -27,6 +27,10 @@ current integration details, and remaining validation.
 
 The player patch adds a **Download & export** choice to the existing download action. It still calls ElevenReader's original offline downloader, persists the selected read and voice, and automatically exports when the book reaches READY. Pending requests survive process restarts and are rechecked when the app returns to the foreground. Tapping an already-downloaded book offers Export / Remove / Cancel. The runtime collector uses ElevenReader's character-alignment arrays to trim MP3 chunks at chapter boundaries and refuses incomplete alignment coverage.
 
+## Latest Morphe candidate
+
+The latest successful bundle is available in [GitHub Actions run 52853393602](https://github.com/Abyssal-T/ElevenReader-Audiobook/actions/runs/52853393602). Download the `elevenreader-audiobook-morphe-latest` artifact; it contains `patches-0.1.0.mpp` and `patches-list.json`.
+
 ## Installation note
 
 Morphe modifies the APK and signs the patched build. Android normally will not
