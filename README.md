@@ -50,6 +50,8 @@ curl -fsSL https://raw.githubusercontent.com/Abyssal-T/ElevenReader-Audiobook/ma
 ```
 
 The helper installs Termux's local Python and FFmpeg packages if needed and
-writes the M4B into Downloads. Set `BITRATE=64k` before running for smaller
-files, or use the default `96k` for a higher-bitrate audiobook. No cloud TTS
-or paid service is involved.
+writes the M4B beside the source archive. Set `BITRATE=64k` before running for
+smaller files, or use the default `96k` for a higher-bitrate audiobook. To
+delete the ZIP after the M4B has been successfully verified, set
+`DELETE_ARCHIVE_AFTER_SUCCESS=1` before running. No cloud TTS or paid service
+is involved.
