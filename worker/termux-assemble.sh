@@ -18,6 +18,7 @@ MISSING=()
 for command_name in python ffmpeg git; do
   command -v "$command_name" >/dev/null 2>&1 || MISSING+=("$command_name")
 done
+command -v realpath >/dev/null 2>&1 || MISSING+=("coreutils")
 if [ "${#MISSING[@]}" -gt 0 ]; then
   pkg update -y
   pkg install -y "${MISSING[@]}"
