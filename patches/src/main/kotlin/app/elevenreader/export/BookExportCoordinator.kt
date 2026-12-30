@@ -20,6 +20,10 @@ class BookExportCoordinator(private val collector: OfflineChapterAudioCollector)
     data class Progress(val completed: Int, val total: Int, val currentChapter: Int?, val failed: Int, val skipped: Int)
     data class Summary(val completed: Int, val total: Int, val skipped: Int, val failedChapterIndices: List<Int>, val outputDirectory: File)
 
+    /** Build the transferable archive only after every chapter has been verified. */
+    fun createArchive(outputDirectory: File, archiveFile: File, totalChapters: Int, coverImage: File? = null): File =
+        OfflineExportArchiveWriter(collector).write(outputDirectory, archiveFile, totalChapters, coverImage)
+
     /**
      * Serial processing avoids competing with ElevenReader's worker, quota
      * handling, and storage lock. Each successful chapter is checkpointed.
