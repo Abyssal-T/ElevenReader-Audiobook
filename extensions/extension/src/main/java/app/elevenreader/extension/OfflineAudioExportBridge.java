@@ -22,6 +22,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.net.URL;
+import java.net.HttpURLConnection;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
@@ -240,6 +242,89 @@ public final class OfflineAudioExportBridge {
         return Base64.encodeToString((value == null ? "" : value).getBytes("UTF-8"), Base64.NO_WRAP);
     }
 
+    private static String coverUrlOf(Object readMeta) {
+        try {
+            Object value = readMeta.getClass().getMethod("getCoverImageUrls").invoke(readMeta);
+            if (value instanceof Map) {
+                Map<?, ?> urls = (Map<?, ?>) value;
+                String selected = null;
+                int bestScore = -1;
+                for (Map.Entry<?, ?> entry : urls.entrySet()) {
+                    if (entry.getValue() == null) continue;
+                    String url = entry.getValue().toString().trim();
+                    String key = entry.getKey() == null ? "" : entry.getKey().toString().toLowerCase(Locale.ROOT);
+                    int score = key.contains("original") ? 4 : key.contains("large") ? 3
+                            : key.contains("high") ? 2 : key.contains("medium") ? 1 : 0;
+                    if (!url.isEmpty() && score > bestScore) {
+                        selected = url;
+                        bestScore = score;
+                    }
+                }
+                if (selected != null) return selected;
+            }
+        } catch (Throwable ignored) {
+            // Some imported reads do not have remote cover variants.
+        }
+        return stringGetter(readMeta, "getArticleImageUrl");
+    }
+
+    private static File downloadCover(Context context, String coverUrl, File directory) {
+        if (coverUrl == null || coverUrl.trim().isEmpty()) return null;
+        File jpg = new File(directory, "cover.jpg");
+        File png = new File(directory, "cover.png");
+        if (jpg.isFile() && jpg.length() > 0) return jpg;
+        if (png.isFile() && png.length() > 0) return png;
+        HttpURLConnection connection = null;
+        File temp = new File(directory, "cover.partial");
+        try {
+            URL url = new URL(coverUrl);
+            String host = url.getHost().toLowerCase(Locale.ROOT);
+            if (!"https".equalsIgnoreCase(url.getProtocol())
+                    || !(host.equals("elevenlabs.io") || host.endsWith(".elevenlabs.io")
+                    || host.equals("elevenreader.io") || host.endsWith(".elevenreader.io")
+                    || host.equals("storage.googleapis.com"))) return null;
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(15000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("User-Agent", "ElevenReader-Audiobook-Exporter/1.0");
+            int response = connection.getResponseCode();
+            if (response < 200 || response >= 300) return null;
+            String type = connection.getContentType();
+            boolean isJpeg = type != null && type.toLowerCase(Locale.ROOT).contains("image/jpeg");
+            boolean isPng = type != null && type.toLowerCase(Locale.ROOT).contains("image/png");
+            if (!isJpeg && !isPng) return null;
+            long length = connection.getContentLengthLong();
+            if (length > 10L * 1024L * 1024L) return null;
+            try (java.io.InputStream input = connection.getInputStream();
+                 FileOutputStream output = new FileOutputStream(temp)) {
+                byte[] buffer = new byte[64 * 1024];
+                long total = 0;
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    total += count;
+                    if (total > 10L * 1024L * 1024L) throw new IOException("Cover image exceeds the size limit.");
+                    output.write(buffer, 0, count);
+                }
+                output.flush();
+                output.getFD().sync();
+            }
+            byte[] prefix = readPrefix(temp, 8);
+            if (isJpeg && (prefix.length < 3 || (prefix[0] & 0xff) != 0xff
+                    || (prefix[1] & 0xff) != 0xd8 || (prefix[2] & 0xff) != 0xff)) return null;
+            if (isPng && (prefix.length < 8 || prefix[0] != (byte) 0x89 || prefix[1] != 0x50
+                    || prefix[2] != 0x4e || prefix[3] != 0x47)) return null;
+            File target = isJpeg ? jpg : png;
+            moveReplacing(temp, target);
+            return target;
+        } catch (Throwable ignored) {
+            temp.delete();
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
     private static String lastUsedVoiceIdOf(Object readMeta) {
         try {
             Object value = readMeta.getClass().getMethod("getLastUsedVoiceId").invoke(readMeta);
@@ -326,6 +411,7 @@ public final class OfflineAudioExportBridge {
             String genre = listGetter(readMeta, "getGenre");
             String publicationDate = stringGetter(readMeta, "getPublicationDate");
             String description = stringGetter(readMeta, "getDescription");
+            String coverUrl = coverUrlOf(readMeta);
             boolean drm = ((Boolean) readMeta.getClass().getMethod("getUseDrm").invoke(readMeta)).booleanValue();
             if (drm) throw new IOException("DRM-protected books cannot be exported.");
 
@@ -352,7 +438,7 @@ public final class OfflineAudioExportBridge {
                 chapters.put(row);
             }
             return exportOfflineBook(context, readId, voiceId, title, author, narrator,
-                    language, genre, publicationDate, description, chapters, outputDirectory);
+                    language, genre, publicationDate, description, coverUrl, chapters, outputDirectory);
         } catch (IOException | JSONException failure) {
             throw failure;
         } catch (ReflectiveOperationException | ClassCastException failure) {
@@ -371,6 +457,7 @@ public final class OfflineAudioExportBridge {
             String genre,
             String publicationDate,
             String description,
+            String coverUrl,
             JSONArray chapters,
             File outputDirectory
     ) throws IOException, JSONException {
@@ -430,6 +517,7 @@ public final class OfflineAudioExportBridge {
         }
         List<ChunkFile> allChunks = listChunks(cache);
         if (allChunks.isEmpty()) throw new IOException("No offline audio chunks were found for this book.");
+        File coverFile = downloadCover(context, coverUrl, bookDirectory);
         File manifestFile = new File(bookDirectory, "export-manifest.properties");
         Properties manifest = loadManifest(manifestFile, readId, voiceId, rows.size());
         java.util.TreeMap<Integer, ChapterResult> completed = new java.util.TreeMap<>();
@@ -461,6 +549,9 @@ public final class OfflineAudioExportBridge {
                 new BufferedOutputStream(new FileOutputStream(archiveTemp), COPY_BUFFER))) {
             zip.setLevel(0);
             addToZip(zip, manifestFile, "export-manifest.properties");
+            if (coverFile != null && coverFile.isFile()) {
+                addToZip(zip, coverFile, coverFile.getName());
+            }
             for (File chapter : chapterFiles) addToZip(zip, chapter, chapter.getName());
         } catch (Throwable failure) {
             archiveTemp.delete();
