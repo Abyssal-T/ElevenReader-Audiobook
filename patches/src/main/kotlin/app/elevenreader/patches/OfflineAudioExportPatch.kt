@@ -20,9 +20,9 @@ private val elevenReaderExtensionPatch = sharedExtensionPatch(
 /**
  * Reuses ElevenReader's own offline download state and audio cache.
  *
- * The existing Downloaded tile becomes an Export / Remove / Cancel choice.
- * Ordinary Download, Retry, and Cancel actions continue through their original
- * callback. The patch does not initiate downloads or alter account eligibility.
+ * Download offers Download & export or Download only; the existing Downloaded
+ * tile offers Export or Remove. Both paths reuse the app's original callback.
+ * The patch does not alter account eligibility or bypass DRM.
  */
 val offlineAudioExportPatch = patch(
     name = "Export offline audiobook",
@@ -39,8 +39,8 @@ val offlineAudioExportPatch = patch(
             """
         )
 
-        // Route every click through the bridge. It forwards ordinary actions to
-        // the app's original callback and intercepts only REMOVE_DOWNLOAD.
+        // Route every click through the bridge. It adds the download-and-export
+        // choice, intercepts removal, and forwards retry/cancel actions unchanged.
         PlayerActionsDownloadTileClickFingerprint.method.addInstructions(
             0,
             """
