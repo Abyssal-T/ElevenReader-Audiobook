@@ -44,3 +44,7 @@ BITRATE="${BITRATE:-96k}"
 
 python "$REPO_ROOT/worker/assemble_offline_export.py" "$ARCHIVE" "$OUTPUT" --bitrate "$BITRATE"
 echo "M4B created: $OUTPUT"
+if [ "${DELETE_ARCHIVE_AFTER_SUCCESS:-0}" = "1" ]; then
+  rm -f "$ARCHIVE"
+  echo "Removed source chapter archive to reclaim storage."
+fi
