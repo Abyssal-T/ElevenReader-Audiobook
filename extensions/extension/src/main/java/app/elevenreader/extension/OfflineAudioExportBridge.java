@@ -192,7 +192,9 @@ public final class OfflineAudioExportBridge {
                             if (progress.isShowing()) {
                                 progress.setMax(Math.max(1, total));
                                 progress.setProgress(completed);
-                                progress.setMessage("Collecting chapters: " + completed + " / " + total);
+                                progress.setMessage(completed >= total
+                                        ? "Packaging chapter archive…"
+                                        : "Collecting chapters: " + completed + " / " + total);
                             }
                         }));
                 activity.runOnUiThread(() -> {
