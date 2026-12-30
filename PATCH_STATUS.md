@@ -5,7 +5,7 @@ Target: ElevenReader 1.7.42 (version code 1796682227), package
 
 ## Latest CI verification
 
-[Run 52853152064](https://github.com/Abyssal-T/ElevenReader-Audiobook/actions/runs/52853152064) passed: Termux helper syntax, Python M4B regression tests (including 3,000 chapters, metadata, attached cover art, and large-file faststart handling), Morphe bundle build, and artifact upload. Artifact ID `18283422028` contains `patches-0.1.0.mpp` and the generated `patches-list.json`. This verifies compilation and exporter tests only; it does not replace applying the patch to the exact 1.7.42 APK and testing it on-device.
+[Run 52853393602](https://github.com/Abyssal-T/ElevenReader-Audiobook/actions/runs/52853393602) passed the Termux helper syntax check, Python M4B regression tests (3,000 chapters, metadata, attached cover art, and large-file faststart handling), Morphe bundle build, and artifact upload. Artifact ID `18284040371` contains `patches-0.1.0.mpp` and the generated `patches-list.json`. This verifies compilation and exporter tests only; it does not replace applying the patch to the exact 1.7.42 APK and testing it on-device.
 
 ## Confirmed from the supplied decompilation
 
