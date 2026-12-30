@@ -17,13 +17,13 @@ current integration details, and remaining validation.
 ## Current implementation
 
 - Reads the app's existing `files/audiodata-v1/{readId}/{voiceId}` cache only.
-- Selects chunk JSON files by numeric alignment position within a chapter's character range.
+- Selects overlapping chunk JSON files by absolute character position and trims each MP3 chunk using ElevenReader's own 26.122 ms / 417-byte alignment rule.
 - Decodes the stored MP3 payloads and writes chapter MP3s without changing playback speed or pitch.
 - Requires the chapter to be marked ready by ElevenReader and rejects DRM-protected chapters.
 - Verifies chapter output with SHA-256 and checkpoints completed chapters in an atomic manifest.
 - Processes a whole book serially with one selected voice and resumes verified chapters after interruption.
 
-The current collector is an implementation component, not a claim that the UI hook or M4B packaging is finished. The exact Smali fingerprint and runtime chapter-to-download adapter still need to be integrated and tested against the target APK.
+The current player-action hook is built into the Morphe bundle, but it still needs to be applied to the exact APK and tested on-device. The runtime collector uses ElevenReader's character-alignment arrays to trim MP3 chunks at chapter boundaries; it refuses to emit a chapter when alignment coverage is incomplete.
 
 ## Build
 
