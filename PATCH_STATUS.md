@@ -31,8 +31,8 @@ descriptors.
 - Atomic `export-manifest.properties` checkpoint with read/voice identity and file-hash verification.
 - Streaming Zip64 archive writer for complete books; chapter audio is copied in bounded 1 MiB blocks without loading the book into RAM.
 - Offline archive assembler accepts large archives up to a 64 GiB safety ceiling, streams SHA-256 verification, rejects missing chapter indices, and writes AAC M4B chapter navigation.
-- CI regression tests cover incomplete chapter manifests, unsafe archive paths, streaming hashes, and a complete two-chapter M4B build.
-- `BookExportCoordinator`: serial whole-book orchestration, one voice ID for the entire job, per-chapter checkpointing, resume, and failure isolation. The caller must supply an adapter to ElevenReader's existing offline-download flow; no private API or credential logic is included.
+- CI regression tests cover incomplete chapter manifests, unsafe archive paths, missing book/voice identity, duplicate chapter filenames, streaming hashes, and a complete two-chapter M4B build.
+- `BookExportCoordinator`: serial whole-book orchestration, one voice ID for the entire job, per-chapter checkpointing, resume, and failure isolation. Checkpoints are bound to book ID, voice ID, and chapter count. The caller must supply an adapter to ElevenReader's existing offline-download flow; no private API or credential logic is included.
 
 ## Remaining implementation sequence
 
