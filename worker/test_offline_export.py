@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -40,6 +41,10 @@ def make_archive(path: Path, chapter_indices: list[int]) -> None:
         properties = [
             "schema=2",
             f"bookTitle={base64.b64encode(b'Large test book').decode()}",
+            f"bookAuthor={base64.b64encode(b'Test Author').decode()}",
+            f"bookNarrator={base64.b64encode(b'Test Narrator').decode()}",
+            f"bookLanguage={base64.b64encode(b'en').decode()}",
+            f"bookGenre={base64.b64encode(b'Fantasy').decode()}",
             "readId=test-read",
             "voiceId=test-voice",
             "totalChapters=2",
@@ -171,6 +176,16 @@ class OfflineExportTests(unittest.TestCase):
             self.assertGreater(output.stat().st_size, 0)
             self.assertEqual(result["chapter_count"], 2)
             self.assertEqual(result["generated_chapter_count"], 2)
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries",
+                 "format_tags=artist,composer,language,genre", "-of", "json", str(output)],
+                check=True, capture_output=True, text=True,
+            )
+            tags = json.loads(probe.stdout).get("format", {}).get("tags", {})
+            self.assertEqual(tags.get("artist"), "Test Author")
+            self.assertEqual(tags.get("composer"), "Test Narrator")
+            self.assertEqual(tags.get("language"), "en")
+            self.assertEqual(tags.get("genre"), "Fantasy")
 
 
 if __name__ == "__main__":
