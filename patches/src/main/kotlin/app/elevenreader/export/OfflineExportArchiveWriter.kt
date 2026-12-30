@@ -6,6 +6,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -64,8 +66,16 @@ class OfflineExportArchiveWriter(
                 zip.finish()
             }
             check(temporary.length() > 0L) { "The export archive is empty." }
-            if (outputArchive.exists()) check(outputArchive.delete()) { "Could not replace the previous archive." }
-            check(temporary.renameTo(outputArchive)) { "Could not finalize the export archive." }
+            try {
+                Files.move(
+                    temporary.toPath(),
+                    outputArchive.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(temporary.toPath(), outputArchive.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
             return outputArchive
         } catch (failure: Throwable) {
             temporary.delete()
