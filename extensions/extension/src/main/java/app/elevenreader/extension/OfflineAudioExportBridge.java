@@ -330,6 +330,10 @@ public final class OfflineAudioExportBridge {
         if (chunks.isEmpty()) {
             throw new IOException("No saved audio chunks found for chapter " + (chapter.index + 1) + ".");
         }
+        if (chunks.get(0).position != chapter.start) {
+            throw new IOException("Chapter " + (chapter.index + 1)
+                    + " begins inside an existing audio chunk. Exact alignment trimming is required; refusing a potentially misaligned export.");
+        }
 
         String fileName = String.format(Locale.ROOT, "%04d-%s.mp3",
                 chapter.index + 1, safeBookName(chapter.title));
