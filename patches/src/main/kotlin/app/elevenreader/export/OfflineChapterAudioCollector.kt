@@ -5,6 +5,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.Locale
@@ -75,7 +77,11 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
             check(written > 0) { "Chapter contains no audio payloads." }
             check(finalSeen) { "Final audio chunk is missing; chapter may be incomplete." }
             check(temp.length() > 0L)
-            check(temp.renameTo(finalFile)) { "Could not finalize chapter audio." }
+            try {
+                Files.move(temp.toPath(), finalFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(temp.toPath(), finalFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
             return Result(chapter.index, chapter.title, finalFile, finalFile.length(), written, sha256(finalFile))
         } catch (t: Throwable) {
             temp.delete()
@@ -86,11 +92,15 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
     /** Prevent a resumed job from silently mixing books or changing its selected voice. */
     fun requireManifestIdentity(destination: File, readId: String, voiceId: String, totalChapters: Int? = null) {
         val file = File(destination, "export-manifest.properties")
-        if (!file.isFile) return
+        if (!file.exists()) return
+        check(file.isFile) { "Export manifest path is not a regular file." }
         val properties = Properties()
         file.inputStream().use(properties::load)
-        val savedReadId = properties.getProperty("readId") ?: return
-        val savedVoiceId = properties.getProperty("voiceId") ?: return
+        check(properties.getProperty("schema") == "2") { "Export manifest schema is missing or unsupported." }
+        val savedReadId = properties.getProperty("readId")
+            ?: error("Export manifest is missing its book identity.")
+        val savedVoiceId = properties.getProperty("voiceId")
+            ?: error("Export manifest is missing its voice identity.")
         check(savedReadId == readId && savedVoiceId == voiceId) {
             "This export folder is already assigned to a different book or voice. Use a new export folder to start another voice."
         }
@@ -105,12 +115,16 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
     /** Atomic Properties checkpoint, merged with previously verified chapters. */
     fun writeManifest(destination: File, bookTitle: String, readId: String, voiceId: String, results: List<Result>, totalChapters: Int) {
         require(totalChapters in 1..100_000) { "Invalid chapter count." }
-        val merged = (verifyManifest(destination, readId, voiceId) + results)
-            .filter { it.chapterIndex in 0 until totalChapters }
-            .associateBy { it.chapterIndex }.values.sortedBy { it.chapterIndex }
-        require(merged.map { it.chapterIndex }.distinct().size == merged.size) {
+        require(destination.isDirectory || destination.mkdirs()) { "Could not create export directory." }
+        requireManifestIdentity(destination, readId, voiceId, totalChapters)
+        val allResults = verifyManifest(destination, readId, voiceId) + results
+        require(allResults.all { it.chapterIndex in 0 until totalChapters }) {
+            "Export checkpoint contains a chapter outside the current book."
+        }
+        require(allResults.map { it.chapterIndex }.distinct().size == allResults.size) {
             "Export checkpoint contains duplicate chapter indices."
         }
+        val merged = allResults.sortedBy { it.chapterIndex }
         val properties = Properties().apply {
             setProperty("schema", "2")
             setProperty("bookTitle", encode(bookTitle))
@@ -128,7 +142,11 @@ class OfflineChapterAudioCollector(private val filesDir: File) {
         val target = File(destination, "export-manifest.properties")
         val temp = File(destination, target.name + ".tmp")
         FileOutputStream(temp).use { properties.store(it, "ElevenReader audiobook export checkpoint"); it.fd.sync() }
-        check(temp.renameTo(target)) { "Could not atomically update export manifest." }
+        try {
+            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     fun verifyManifest(destination: File, readId: String? = null, voiceId: String? = null): List<Result> {
