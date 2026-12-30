@@ -15,4 +15,5 @@ morphe-patches-library = { module = "io.github.morpheapp:morphe-patches-library"
 morphe-extensions-library = { module = "io.github.morpheapp:morphe-extensions-library", version.ref = "morphe-patches-library" }
 
 [plugins]
+android-library = { id = "com.android.library" }
 animalsniffer = { id = "ru.vyarus.animalsniffer", version.ref = "animalsniffer" }
