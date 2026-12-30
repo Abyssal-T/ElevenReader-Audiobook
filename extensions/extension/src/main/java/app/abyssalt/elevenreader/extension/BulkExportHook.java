@@ -83,7 +83,7 @@ public final class BulkExportHook {
                 snapshot.setChapter(completedChapterIndex, completedStartOffset, completedCharCount);
                 mirrorCompletedChapter(snapshot, completedOfflineReadId, completedChapterIndex);
             } catch (Throwable error) {
-                Log.e(TAG, "Failed to mirror completed offline chapter " + index, error);
+                Log.e(TAG, "Failed to mirror completed offline chapter " + completedChapterIndex, error);
             }
         });
     }
