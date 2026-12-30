@@ -55,7 +55,8 @@ These are signature-anchored candidate matches. They do not authorize injecting 
 3. Validate chapter boundaries, MP3 frame continuity, preroll handling, and
    alignment metadata against real offline cache samples. The runtime collector
    now uses alignment character counts and durations to trim first/last chunks;
-   it still needs validation with real saved chapter files.
+   it still needs validation with real saved chapter files. Cover retrieval is
+   best-effort and intentionally restricted to trusted HTTPS hosts.
 4. Direct M4B assembly is not yet in the extension. The current extension writes
    a chapter archive; the Python/FFmpeg worker builds the chaptered AAC M4B, and
    `worker/termux-assemble.sh` provides a local Android/Termux conversion path.
