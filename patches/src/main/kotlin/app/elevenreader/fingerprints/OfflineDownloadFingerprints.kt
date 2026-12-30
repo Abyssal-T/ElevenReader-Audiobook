@@ -80,7 +80,7 @@ internal object PlayerActionsDownloadTileFingerprint : Fingerprint(
 
 internal object PlayerActionsDownloadTileClickFingerprint : Fingerprint(
     definingClass = "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/elements/echo/menu/PlayerActionsSheetKt;",
-    name = "DownloadTile\\$lambda\\$0\\$0",
+    name = "DownloadTile\$lambda\$0\$0",
     returnType = "Ldefpackage/vta;",
     parameters = listOf(
         "Ldefpackage/yv3;",
