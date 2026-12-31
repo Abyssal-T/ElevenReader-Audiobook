@@ -72,8 +72,9 @@ private object StreamingApiVoiceIdUriFingerprint : Fingerprint(
     // compatible 1.7.42 builds. Resolve it by its actual DEX behavior instead
     // of pinning an implementation class and Kotlin method name.
     custom = { method, _ ->
-        method.returnType == "Landroid/net/Uri;" &&
-            method.parameterTypes.contains("Landroid/net/Uri;") &&
+        // The R8 helper may return a wrapper/result type rather than Uri.
+        // The reliable boundary is that it accepts a Uri and queries that Uri.
+        method.parameterTypes.contains("Landroid/net/Uri;") &&
             method.implementation?.instructions?.any { instruction ->
                 instruction is com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction &&
                     (instruction.reference as? com.android.tools.smali.dexlib2.iface.reference.MethodReference)?.let { reference ->
@@ -275,8 +276,8 @@ val offlineAudioExportPatch = patch(
         // Its diagnostics record structure only, never endpoint or query values.
         val streamingUriMethod = StreamingApiVoiceIdUriFingerprint.method
         val uriParameterIndex = streamingUriMethod.parameterTypes.indexOf("Landroid/net/Uri;")
-        require(uriParameterIndex >= 0 && streamingUriMethod.returnType == "Landroid/net/Uri;") {
-            "StreamingApiChunkFlowFactory.ensureVoiceIdQueryParam no longer matches the verified URI signature."
+        require(uriParameterIndex >= 0) {
+            "Could not resolve the streaming URI parameter for voice-id normalization."
         }
         val uriRegister = uriParameterIndex + if ((streamingUriMethod.accessFlags and 0x8) == 0) 1 else 0
         streamingUriMethod.addInstructions(
