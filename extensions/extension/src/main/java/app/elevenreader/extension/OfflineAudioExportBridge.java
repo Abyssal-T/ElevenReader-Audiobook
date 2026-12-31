@@ -363,9 +363,9 @@ public final class OfflineAudioExportBridge {
                 arguments[i] = fieldValue(original, names[i]);
                 if (arguments[i] == null) throw new IOException("Playback dependency is unavailable: " + names[i]);
             }
-            // The WSS flow can open a separate soundscape socket. Return no intent
-            // for this isolated export session so only the captured narration stream
-            // is generated and no ambient/soundscape audio can be emitted.
+            // The WSS flow can open a separate soundscape socket. Supply a disabled
+            // intent and a no-op frame sink so the isolated export captures narration
+            // only and cannot emit ambient/soundscape audio.
             arguments[15] = createNoOpDependencyProvider(original, "soundscapeFrameSink",
                     "io.elevenlabs.domain.services.player.SoundscapeFrameSink", "SilentSoundscapeFrameSink");
             arguments[16] = createSilentSoundscapeIntentProvider(original);
