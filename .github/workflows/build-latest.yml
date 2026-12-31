@@ -192,7 +192,9 @@ jobs:
                           inspect(payload, f"{label}!/{name}", depth + 1)
 
           with zipfile.ZipFile(bundle_path) as bundle:
-              inspect(bundle.read("extensions/extension.mpe"), "extensions/extension.mpe")
+              # Runtime classes may be split between Morphe's shared and feature DEX payloads.
+              for payload_name in ("extensions/shared.mpe", "extensions/extension.mpe"):
+                  inspect(bundle.read(payload_name), payload_name)
 
           if not bytecode_blobs:
               raise SystemExit("The extension contains no class or DEX bytecode payload.")
