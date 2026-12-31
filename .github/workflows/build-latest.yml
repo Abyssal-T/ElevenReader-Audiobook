@@ -148,6 +148,55 @@ jobs:
           print(f"Verified {bundle_path} contains both required extension payloads.")
           PY
 
+      - name: Verify exporter and scheduler classes are inside the extension DEX
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import zipfile
+          from io import BytesIO
+
+          version = os.environ["VERSION"]
+          bundle_path = f"patches/build/libs/patches-{version}.mpp"
+          required = {
+              b"Lapp/elevenreader/extension/PlaybackExportJobService;": "Android 14+ user-initiated job service",
+              b"Lapp/elevenreader/extension/PlaybackExportWorker;": "legacy WorkManager fallback worker",
+              b"Lapp/elevenreader/extension/M4bAssembler;": "M4B assembler",
+              b"Lapp/elevenreader/extension/OfflineAudioExportBridge$WorkManagerResourceContext;": "WorkManager resource context",
+              b"Landroidx/work/WorkManager;": "WorkManager runtime",
+              b"Lcom/arthenica/ffmpegkit/FFmpegKit;": "FFmpegKit runtime",
+              b"Lcom/arthenica/ffmpegkit/FFprobeKit;": "FFprobeKit runtime",
+          }
+
+          dex_blobs = []
+          def inspect(data, label, depth=0):
+              if depth > 4:
+                  return
+              try:
+                  archive = zipfile.ZipFile(BytesIO(data))
+              except zipfile.BadZipFile:
+                  return
+              with archive:
+                  for name in archive.namelist():
+                      payload = archive.read(name)
+                      if name.endswith(".dex"):
+                          dex_blobs.append((f"{label}!/{name}", payload))
+                      elif name.endswith((".mpe", ".jar", ".zip")):
+                          inspect(payload, f"{label}!/{name}", depth + 1)
+
+          with zipfile.ZipFile(bundle_path) as bundle:
+              inspect(bundle.read("extensions/extension.mpe"), "extensions/extension.mpe")
+
+          if not dex_blobs:
+              raise SystemExit("The extension contains no DEX payload.")
+          merged = b"".join(payload for _, payload in dex_blobs)
+          missing = [description for descriptor, description in required.items() if descriptor not in merged]
+          if missing:
+              raise SystemExit("Extension DEX is missing required runtime classes: " + ", ".join(missing))
+          print(f"Verified {len(dex_blobs)} DEX payload(s) contain all exporter, scheduler, WorkManager, and FFmpegKit classes.")
+          PY
+
       - name: Verify FFmpegKit native libraries are packaged with the patch
         env:
           VERSION: ${{ steps.version.outputs.version }}
