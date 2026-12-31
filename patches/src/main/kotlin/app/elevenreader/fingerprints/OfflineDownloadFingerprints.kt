@@ -28,7 +28,7 @@ internal object DownloadReadUseCaseStartAllChaptersFingerprint : Fingerprint(
         "Ljava/lang/String;",
         "J",
         "Z",
-        "Ldefpackage/jz1;"
+        "Ljz1;"
     )
 )
 
@@ -41,7 +41,7 @@ internal object OfflineReadsServiceDownloadAllChaptersFingerprint : Fingerprint(
         "Ljava/lang/String;",
         "J",
         "Z",
-        "Ldefpackage/jz1;"
+        "Ljz1;"
     )
 )
 
@@ -49,7 +49,7 @@ internal object OfflineReadsDownloadWorkerDoWorkFingerprint : Fingerprint(
     definingClass = "Lio/elevenlabs/data/worker/OfflineReadsDownloadWorker;",
     name = "doWork",
     returnType = "Ljava/lang/Object;",
-    parameters = listOf("Ldefpackage/jz1;")
+    parameters = listOf("Ljz1;")
 )
 
 internal object OfflineReadsDownloaderDoWorkFingerprint : Fingerprint(
@@ -59,7 +59,7 @@ internal object OfflineReadsDownloaderDoWorkFingerprint : Fingerprint(
     parameters = listOf(
         "J",
         "Lio/elevenlabs/domain/model/VoiceExpressiveness;",
-        "Ldefpackage/jz1;"
+        "Ljz1;"
     )
 )
 
