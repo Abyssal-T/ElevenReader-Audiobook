@@ -53,6 +53,40 @@ val offlineAudioExportPatch = patch(
     dependsOn(elevenReaderExtensionPatch)
 
     execute {
+        // Morphe .mpe extensions merge DEX, not AAR JNI payloads. Copy the
+        // FFmpegKit native libraries into the target APK before patch execution.
+        val loader = NativeLibraryResourceAnchor::class.java.classLoader
+            ?: Thread.currentThread().contextClassLoader
+            ?: error("Could not resolve the patch resource class loader.")
+        val manifestStream = loader.getResourceAsStream("native/ffmpeg-libs.txt")
+            ?: error("Bundled FFmpegKit native-library manifest is missing.")
+        val nativeLibraries = manifestStream.bufferedReader().use { reader ->
+            reader.readLines().filter { it.isNotBlank() }
+        }
+        require(nativeLibraries.isNotEmpty()) { "Bundled FFmpegKit native-library list is empty." }
+        val existingEntries = listApkEntries("lib/").toSet()
+        for (relativePath in nativeLibraries) {
+            val parts = relativePath.split("/")
+            require(parts.size == 2 && parts[0].matches(Regex("[A-Za-z0-9_-]+"))
+                && parts[1].matches(Regex("lib[A-Za-z0-9_]+\\.so"))) {
+                "Invalid FFmpegKit native-library resource path: $relativePath"
+            }
+            val targetPath = "lib/$relativePath"
+            // Reuse the app's C++ runtime when present; never replace a
+            // native runtime that ElevenReader's own libraries may depend on.
+            if (parts[1] == "libc++_shared.so" && targetPath in existingEntries) continue
+            require(targetPath !in existingEntries) {
+                "The target APK already contains $targetPath; refusing to replace a native library."
+            }
+            val input = loader.getResourceAsStream("native/$relativePath")
+                ?: error("Bundled FFmpegKit library is missing: $relativePath")
+            val target = resourceFile(targetPath, false)
+            target.parentFile?.mkdirs()
+            input.use { source ->
+                target.outputStream().use { destination -> source.copyTo(destination) }
+            }
+        }
+
         // Startup diagnostics only; original licensing and integrity checks remain unchanged.
         ElevenReaderApplicationAttachBaseContextFingerprint.method.addInstructions(
             0,
