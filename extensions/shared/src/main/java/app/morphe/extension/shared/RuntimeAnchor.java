@@ -13,4 +13,12 @@ public final class RuntimeAnchor {
     public static void keepRuntimeClasses() {
         Utils.getContext();
     }
+
+    /**
+     * R8 cannot see the call injected into the target app's MainActivity. Keep a direct
+     * reference to setContext and its transitive logger/startup dependencies in this DEX.
+     */
+    public static void keepSetContextReachable(android.content.Context context) {
+        Utils.setContext(context);
+    }
 }
