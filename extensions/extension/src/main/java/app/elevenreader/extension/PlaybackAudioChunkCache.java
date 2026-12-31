@@ -151,9 +151,12 @@ public final class PlaybackAudioChunkCache {
      */
     public static boolean isChapterComplete(StoredChunk[] chunks) {
         if (chunks == null || chunks.length == 0) return false;
+        long previousEnd = -1;
         for (int i = 0; i < chunks.length; i++) {
             if (chunks[i] == null || chunks[i].chunkIndex != i) return false;
+            if (chunks[i].startCharacter < previousEnd) return false;
             if (i < chunks.length - 1 && chunks[i].finalChunk) return false;
+            previousEnd = chunks[i].endCharacter;
         }
         return chunks[chunks.length - 1].finalChunk;
     }
