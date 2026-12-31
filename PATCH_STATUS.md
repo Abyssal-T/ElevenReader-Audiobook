@@ -17,38 +17,42 @@ requires visual and navigation validation on the target device.
 
 ## Normal-playback audio capture foundation
 
-Added `PlaybackAudioChunkCache`, a patch-owned durable chunk store for
-audio bytes already emitted by ElevenReader's normal generation path.
-Added `PlaybackStreamCaptureBridge`, a bounded single-writer background
-handoff so a future stream adapter can enqueue a complete chunk without
-performing Base64 decoding or disk I/O on the app's callback thread.
+Added `PlaybackAudioChunkCache`, a patch-owned durable chunk store, and
+`PlaybackStreamCaptureBridge`, a bounded background writer. The bridge now
+accepts the decoded `byte[]` audio payload used by ElevenReader's ordinary
+stream event, as well as serialized Base64 payloads. Decoding and disk writes
+are moved off the callback thread. Cache writes are atomic and synced; each
+chunk carries a SHA-256 digest, character range, and final marker. Duplicate
+retries are idempotent only when both audio and metadata match; conflicting
+payloads or alignment metadata are rejected. Chapter completion requires
+contiguous indices starting at zero and a final marker on the last chunk only.
 
-The cache provides per-book/voice/chapter/chunk isolation, atomic audio and
-metadata writes with fsync, SHA-256 verification, duplicate idempotency,
-conflicting-payload rejection, character range metadata, final-chunk state,
-and recovery by enumerating verified chunk pairs. Chapter completeness is
-checked separately: indices must be contiguous from zero and only the final
-verified chunk may carry the final marker. The handoff records
-success, failure, and queue-saturation events in diagnostics. Its bounded queue
-keeps decoding and file writes off the app's callback thread; if saturated, it
-rejects capture rather than blocking normal playback.
+DEX inspection established a more precise normal-generation path:
+- `TextStreamServiceImpl.streamText(...): Flow` is the ordinary stream entry;
+- `TextStreamServiceImpl.streamAttempt(...)` owns each coroutine attempt;
+- `TextStreamServiceImpl$streamAttempt$webSocket$1.onMessage(WebSocket, String)`
+  decodes each server response;
+- the decoder constructs `TextStreamEvent.Audio(byte[], String, boolean)`
+  and separate `TextStreamEvent.Alignment` events;
+- response objects expose `readId` and `streamId`, and alignment DTOs expose
+  character strings, character start times, and character durations.
 
-The supplied ElevenReader 1.7.42 APKM was inspected and yielded exact
-candidate fingerprints for:
-- `TextStreamServiceImpl$streamAttempt$webSocket$1.onMessage(WebSocket, String)`;
-- `EnrichedAudioChunk.getAudio()` and `isFinal()`;
-- `EnrichedAudioChunk.getAlignment()`;
-- alignment character, start-time, and duration getters.
+Exact fingerprints for these methods and data accessors are recorded in the
+patch source. The earlier `EnrichedAudioChunk` fingerprints describe a related
+model but are not the actual WebSocket callback's emitted event shape.
 
-These are verified DEX descriptors, not yet a validated injection point.
-The capture bridge is not yet called by ElevenReader. Stable book/voice/
-chapter identity, chunk ordering across retries, and character offsets must
-be mapped from the actual stream state before adding the hook. No normal
-playback capture or end-to-end M4B generation from this cache is claimed.
+The capture bridge is still not called by ElevenReader. The remaining blocker
+is mapping the stream's read/voice/session/chapter identity and the relationship
+between audio and alignment events across retries. The callback's captured
+fields include a session UUID and page-progress state, but those alone do not
+prove chapter index or voice identity. No speculative hook has been installed.
+No normal-playback capture or end-to-end M4B generation from this cache is
+claimed yet.
 
 ## Existing export pipeline
 
 The project retains its checkpointed chapter archive exporter, alignment-aware
 chapter extraction, Python/FFmpeg M4B assembler, and Termux assembly helper.
-CI validates the bundle and existing large-book worker tests; target-device
+The worker and large-book regression tests have passed in recent CI runs;
+bundle validation for the latest source changes is still running. Target-device
 validation is not claimed.
