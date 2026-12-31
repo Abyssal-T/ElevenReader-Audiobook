@@ -111,7 +111,7 @@ val offlineAudioExportPatch = patch(
                 service.setAttribute("android:name", name)
                 service.configure()
             }
-            fun ensureReceiver(name: String, configure: app.morphe.patcher.xml.Element.() -> Unit) {
+            fun ensureReceiver(name: String, configure: app.morphe.patcher.xml.XmlElement.() -> Unit) {
                 val receiver = application.elements("receiver").firstOrNull {
                     it.attribute("android:name") == name
                 } ?: application.appendChild("receiver")
