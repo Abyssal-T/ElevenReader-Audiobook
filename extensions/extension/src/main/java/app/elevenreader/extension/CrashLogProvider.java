@@ -77,7 +77,7 @@ public final class CrashLogProvider extends ContentProvider {
                 StringWriter trace = new StringWriter();
                 failure.printStackTrace(new PrintWriter(trace));
                 append(trace.toString());
-                dumpLogcat("uncaught-exception");
+                dumpLogcatNow("uncaught-exception");
             } catch (Throwable ignored) {
             } finally {
                 Thread.UncaughtExceptionHandler previous = previousHandler;
@@ -111,30 +111,28 @@ public final class CrashLogProvider extends ContentProvider {
     }
 
     private static void dumpLogcat(String reason) {
-        Thread worker = new Thread(() -> {
-            java.lang.Process process = null;
-            try {
-                append("\n=== LOGCAT DUMP: " + reason + " ===");
-                process = new ProcessBuilder("logcat", "-d", "-v", "threadtime", "-t", "4000")
-                        .redirectErrorStream(true).start();
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) append(line);
-                }
-                process.waitFor();
-                append("=== END LOGCAT DUMP ===");
-            } catch (Throwable failure) {
-                append("logcat capture failed: " + failure);
-                if (process != null) process.destroy();
-            }
-        }, "ElevenReader-CrashLogcat");
+        Thread worker = new Thread(() -> dumpLogcatNow(reason), "ElevenReader-CrashLogcat");
         worker.setDaemon(true);
         worker.start();
     }
 
-    @Override public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) { return null; }
-    @Override public String getType(Uri uri) { return null; }
-    @Override public Uri insert(Uri uri, ContentValues values) { return null; }
-    @Override public int delete(Uri uri, String selection, String[] selectionArgs) { return 0; }
-    @Override public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) { return 0; }
-}
+    // Crash-path capture is synchronous so Android cannot kill the process
+    // before the logcat worker has finished writing the exception context.
+    private static void dumpLogcatNow(String reason) {
+        java.lang.Process process = null;
+        try {
+            append("\\n=== LOGCAT DUMP: " + reason + " ===");
+            process = new ProcessBuilder("logcat", "-d", "-v", "threadtime", "-t", "4000")
+                    .redirectErrorStream(true).start();
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                String line;
+                while ((line = reader.readLine()) != null) append(line);
+            }
+            process.waitFor();
+            append("=== END LOGCAT DUMP ===");
+        } catch (Throwable failure) {
+            append("logcat capture failed: " + failure);
+            if (process != null) process.destroy();
+        }
+    }
+
