@@ -222,8 +222,17 @@ public final class OfflineAudioExportBridge {
 
     private static void beginExport(Activity activity) {
         if (autoExportRunning || activity.isFinishing()) return;
-        autoExportRunning = true;
         final Object readMetaForExport = currentReadMeta;
+        if (readMetaForExport == null || !hasReadMetaShape(readMetaForExport)) {
+            new AlertDialog.Builder(activity).setTitle("Export unavailable")
+                    .setMessage("Book information is not ready yet. Reopen the player and try again.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        // Persist manual as well as automatic export requests before starting work.
+        // If the process is killed or extraction fails, the request remains resumable.
+        persistPendingExport(activity, readIdOf(readMetaForExport), voiceIdOf(readMetaForExport));
+        autoExportRunning = true;
         ProgressDialog progress = new ProgressDialog(activity);
         progress.setTitle("Exporting chapters");
         progress.setMessage("Preparing chapter export…");
@@ -268,13 +277,17 @@ public final class OfflineAudioExportBridge {
                     }
                 });
             } catch (Throwable failure) {
+                final String failureMessage = failure.getMessage() == null
+                        ? failure.getClass().getSimpleName() : failure.getMessage();
                 activity.runOnUiThread(() -> {
                     autoExportRunning = false;
-                    clearPendingExport(activity);
+                    // Keep the pending book/voice checkpoint. A later foreground
+                    // resume or explicit Retry can continue from verified chapters.
                     if (progress.isShowing()) progress.dismiss();
-                    new AlertDialog.Builder(activity).setTitle("Export failed")
-                            .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
-                            .setPositiveButton("OK", null).show();
+                    new AlertDialog.Builder(activity).setTitle("Export paused")
+                            .setMessage(failureMessage + "\\n\\nCompleted chapter checkpoints have been kept. You can retry without exporting completed chapters again.")
+                            .setPositiveButton("Retry", (dialog, which) -> beginExport(activity))
+                            .setNegativeButton("Later", null).show();
                 });
             }
         }, "ElevenReader-Audiobook-Export");
