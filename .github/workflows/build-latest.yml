@@ -71,10 +71,8 @@ jobs:
           done
           java -cp "$tmp/classes" app.elevenreader.extension.Mp3FrameIndexSmokeTest "${args[@]}"
 
-      - name: Validate Python and Termux scripts
-        run: |
-          python3 -m compileall -q worker
-          bash -n worker/termux-assemble.sh
+      - name: Validate Python worker and assembler scripts
+        run: python3 -m compileall -q worker
 
       - name: Test large-book M4B assembly
         run: python3 -m unittest discover -s worker -p "test_*.py" -v
