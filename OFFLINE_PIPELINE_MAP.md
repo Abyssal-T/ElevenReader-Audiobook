@@ -226,7 +226,7 @@ CI has passed the Morphe bundle build, Android API checks, and worker/large-book
 - Force-stop/restart during export and confirm the pending request resumes from persisted chapter checkpoints when the app returns.
 - Test real 3k–10k chapter books for storage, thermal, memory, and playback behavior; the CI worker fixture is not a substitute for device testing.
 - Verify quota/server rejection remains visible and unchanged.
-- The user-discussed server-backed/client-managed selector is not implemented as a user-facing setting; generation remains native/server-backed and local checkpointing/assembly is client-managed.
+- The Account-screen Patch settings entry exposes a persistent Automatic/Manual M4B export mode. Automatic starts local assembly when the native server-backed offline TTS download reaches READY; Manual waits for the user to choose Create / resume M4B. Both modes use the same native server-backed generation and respect account eligibility and quota restrictions.
 
 ## Scope guard
 
