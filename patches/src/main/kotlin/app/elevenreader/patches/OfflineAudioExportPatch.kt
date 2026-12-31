@@ -1,5 +1,6 @@
 package app.elevenreader.patches
 
+import app.elevenreader.fingerprints.AccountScreenUiFingerprint
 import app.elevenreader.fingerprints.COMPATIBILITY_ELEVEN_READER
 import app.elevenreader.fingerprints.PlayerActionsDownloadTileClickFingerprint
 import app.elevenreader.fingerprints.PlayerActionsDownloadTileFingerprint
@@ -74,6 +75,20 @@ val offlineAudioExportPatch = patch(
             0,
             """
                 invoke-static { p0 }, $EXPORT_BRIDGE->setActivity(Landroid/app/Activity;)V
+            """
+        )
+
+        // Add diagnostics access on the account/settings page.
+        val accountSettingsMethod = AccountScreenUiFingerprint.method
+        require((accountSettingsMethod.accessFlags and 0x8) != 0 &&
+            accountSettingsMethod.parameterTypes.size == 5 &&
+            accountSettingsMethod.returnType == "V") {
+            "AccountScreenUI no longer matches the verified ElevenReader 1.7.42 signature."
+        }
+        accountSettingsMethod.addInstructions(
+            0,
+            """
+                invoke-static {}, $EXPORT_BRIDGE->showSettingsDiagnosticsEntry()V
             """
         )
 
