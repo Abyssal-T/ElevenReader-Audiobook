@@ -656,7 +656,7 @@ public final class OfflineAudioExportBridge {
 
     private static Object unitValue() {
         try {
-            java.lang.reflect.Field field = Class.forName("defpackage.vta").getDeclaredField("a");
+            java.lang.reflect.Field field = Class.forName("vta").getDeclaredField("a");
             field.setAccessible(true);
             return field.get(null);
         } catch (Throwable ignored) {

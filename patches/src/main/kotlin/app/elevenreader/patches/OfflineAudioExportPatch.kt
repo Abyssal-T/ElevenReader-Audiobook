@@ -86,9 +86,10 @@ val offlineAudioExportPatch = patch(
         require((tileMethod.accessFlags and 0x8) != 0) {
             "DownloadTile is no longer a static Compose function."
         }
-        require(tileMethod.parameterTypes.size >= 2 &&
-            (tileMethod.parameterTypes[1].startsWith("L") || tileMethod.parameterTypes[1].startsWith("["))) {
-            "DownloadTile's second parameter is not an object reference; refusing unsafe ReadMeta hook."
+        require(tileMethod.parameterTypes.size == 6 &&
+            tileMethod.parameterTypes[1] == "Lio/elevenlabs/domain/model/ReadMeta;" &&
+            tileMethod.returnType == "V") {
+            "DownloadTile's verified 1.7.42 ReadMeta/Compose signature changed; refusing unsafe hook."
         }
         tileMethod.addInstructions(
             0,
@@ -101,20 +102,16 @@ val offlineAudioExportPatch = patch(
         require((clickMethod.accessFlags and 0x8) != 0) {
             "DownloadTile click handler is no longer static."
         }
-        require(clickMethod.parameterTypes.size >= 2 &&
-            (clickMethod.parameterTypes[0].startsWith("L") || clickMethod.parameterTypes[0].startsWith("[")) &&
-            (clickMethod.parameterTypes[1].startsWith("L") || clickMethod.parameterTypes[1].startsWith("["))) {
-            "DownloadTile click handler parameters changed; refusing unsafe callback injection."
+        require(clickMethod.parameterTypes == listOf(
+            "Lyv3;",
+            "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/DownloadAction;"
+        )) {
+            "DownloadTile click handler's verified 1.7.42 callback/action signature changed; refusing unsafe injection."
         }
-        require(clickMethod.returnType == "Ldefpackage/vta;" ||
-            clickMethod.returnType == "Ljava/lang/Object;") {
-            "DownloadTile click handler return type changed; refusing unsafe callback injection."
+        require(clickMethod.returnType == "Lvta;") {
+            "DownloadTile click handler no longer returns the verified Kotlin Unit type; refusing unsafe callback injection."
         }
-        val castUnit = if (clickMethod.returnType == "Ldefpackage/vta;") {
-            "check-cast p0, Ldefpackage/vta;"
-        } else {
-            ""
-        }
+        val castUnit = "check-cast p0, Lvta;"
         clickMethod.addInstructions(
             0,
             """

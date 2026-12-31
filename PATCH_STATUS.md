@@ -24,6 +24,28 @@ The startup diagnostic logger was also corrected after the supplied device log s
   `DownloadActionHelper`; `startAllChapters()` is not called directly by
   the UI.
 
+## Verified against the supplied ElevenReader 1.7.42 APKM
+
+The uploaded APKM identifies package `io.elevenlabs.readerapp`, version
+`1.7.42`, version code `1796682227`, and includes `base.apk` plus the
+`arm64-v8a` configuration split. Direct DEX table/code-item inspection of
+`base.apk/classes6.dex` confirms:
+
+- `PlayerActionsSheetKt.DownloadTile(Lxo8; ReadMeta; BottomSheetControl; Lyv3; Composer; int): void`
+- `PlayerActionsSheetKt.DownloadTile$lambda$0$0(Lyv3; DownloadAction): Lvta;`
+- `DownloadActionHelper.addHandlers(ActionSpecBuilder.HandlerScope; Lkv3;): void`
+- `MainActivity.onCreate(Bundle): void` exists in `classes4.dex`.
+- The callback's return class is the app's `Lvta;` type, whose DEX class has
+  a static singleton field `a`; it is the Kotlin Unit value used by this
+  callback path.
+
+The patch fingerprints now use the exact player method descriptors, and the
+injection validates the actual ReadMeta parameter and callback/action pair
+before modifying either method. The bridge's Unit lookup now targets the
+actual default-package class `vta`, rather than the incorrect
+`defpackage.vta` name. This is static DEX verification; it does not yet prove
+the rebuilt Morphe patch installs or behaves correctly on the phone.
+
 ## What this repository scaffold does not claim
 
 The repository includes a Morphe runtime extension and a player-action patch. The existing Download action now offers Download & export / Download only / Cancel. Download & export invokes ElevenReader's original offline downloader and waits for its READY state before automatically exporting. The pending request is persisted in app preferences and rechecked on player recomposition and activity resume, so it survives process restarts. Failed jobs now retain their chapter checkpoints and persist a paused state, preventing silent retry loops after a foreground resume; a user-initiated retry clears the pause and resumes verified chapters. The existing Downloaded action offers Export / Remove / Cancel. The extension reads the current `ReadMeta`, uses the selected offline voice ID, and collects the app-private cache into a checkpointed chapter archive. Each chapter checkpoint is SHA-256 verified and committed immediately; verified chapters are skipped on resume. The runtime collector uses the app's `chars` and `charDurationsMs` alignment arrays to trim chunks at chapter boundaries using the same 26.122 ms / 417-byte calculation found in ElevenReader's `sliceChunk` method. It refuses incomplete or non-contiguous character coverage. The Morphe bundle and extension DEX compile successfully. This patch has not yet been applied to the exact target APK or tested on-device. The targeted JADX extraction confirms the method signatures and UI action flow, but it does not include Smali. Coroutine bodies such as `startAllChapters` still failed JADX decompilation; DEX register layouts and runtime behavior remain unverified.

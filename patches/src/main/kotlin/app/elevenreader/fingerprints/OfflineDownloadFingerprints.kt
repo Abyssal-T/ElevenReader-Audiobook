@@ -15,7 +15,7 @@ internal object DownloadActionHelperAddHandlersFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf(
         "Lio/elevenlabs/ui/components/ActionSpecBuilder\$HandlerScope;",
-        "Ldefpackage/kv3;"
+        "Lkv3;"
     )
 )
 
@@ -65,20 +65,30 @@ internal object OfflineReadsDownloaderDoWorkFingerprint : Fingerprint(
 
 
 internal object PlayerActionsDownloadTileFingerprint : Fingerprint(
-    // JADX 1.7.42 identifies this private Compose helper by its exact owner
-    // and method name. Its generated Compose parameter descriptors are not
-    // stable across compiler/decompiler representations, so don't overconstrain
-    // the match with the reconstructed Java parameter list.
+    // Verified directly from classes6.dex in the supplied 1.7.42 APKM.
+    // Static method: (Lxo8; ReadMeta; BottomSheetControl; Lyv3; Composer; int) -> void.
     definingClass = "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/elements/echo/menu/PlayerActionsSheetKt;",
-    name = "DownloadTile"
+    name = "DownloadTile",
+    returnType = "V",
+    parameters = listOf(
+        "Lxo8;",
+        "Lio/elevenlabs/domain/model/ReadMeta;",
+        "Lio/elevenlabs/ui/components/scaffolds/BottomSheetControl;",
+        "Lyv3;",
+        "Lds1;",
+        "I"
+    )
 )
 
 internal object PlayerActionsDownloadTileClickFingerprint : Fingerprint(
-    // Keep the owner and compiler-generated helper name as the stable anchor.
-    // The reconstructed parameter and return descriptors are not reliable
-    // across Kotlin Compose/Dex compiler representations.
+    // Exact method descriptor verified from classes6.dex in the supplied 1.7.42 APKM.
     definingClass = "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/elements/echo/menu/PlayerActionsSheetKt;",
-    name = "DownloadTile\$lambda\$0\$0"
+    name = "DownloadTile\$lambda\$0\$0",
+    returnType = "Lvta;",
+    parameters = listOf(
+        "Lyv3;",
+        "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/DownloadAction;"
+    )
 )
 
 
