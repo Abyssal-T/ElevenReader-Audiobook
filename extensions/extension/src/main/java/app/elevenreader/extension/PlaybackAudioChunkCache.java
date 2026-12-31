@@ -80,7 +80,10 @@ public final class PlaybackAudioChunkCache {
             if (target.isFile() && metadata.isFile()) {
                 Properties saved = load(metadata);
                 String oldHash = saved.getProperty("sha256", "");
-                if (!digest.equals(oldHash) || target.length() != audio.length\n                        || parseLong(saved, "startCharacter") != startCharacter\n                        || parseLong(saved, "endCharacter") != endCharacter\n                        || Boolean.parseBoolean(saved.getProperty("finalChunk", "false")) != finalChunk) {
+                if (!digest.equals(oldHash) || target.length() != audio.length
+                        || parseLong(saved, "startCharacter") != startCharacter
+                        || parseLong(saved, "endCharacter") != endCharacter
+                        || Boolean.parseBoolean(saved.getProperty("finalChunk", "false")) != finalChunk) {
                     throw new IOException("chunk index already contains different audio; refusing to mix stream attempts");
                 }
                 return new StoredChunk(target, chunkIndex, digest,
