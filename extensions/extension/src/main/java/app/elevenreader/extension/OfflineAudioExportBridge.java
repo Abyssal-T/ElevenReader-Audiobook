@@ -438,7 +438,7 @@ public final class OfflineAudioExportBridge {
         persistPendingExport(activity, readIdOf(readMetaForExport), voiceIdOf(readMetaForExport));
         autoExportRunning = true;
         ProgressDialog progress = new ProgressDialog(activity);
-        progress.setTitle("Exporting chapters");
+        progress.setTitle("Creating M4B audiobook");
         progress.setMessage("Preparing chapter export…");
         progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
         progress.setMax(1);
@@ -455,28 +455,33 @@ public final class OfflineAudioExportBridge {
                                 progress.setMax(Math.max(1, total));
                                 progress.setProgress(completed);
                                 progress.setMessage(completed >= total
-                                        ? "Packaging chapter archive…"
+                                        ? "Preparing on-device M4B assembly…"
                                         : "Collecting chapters: " + completed + " / " + total);
                             }
                         }));
+                File m4b = new File(directory, archive.getName().replace(".elevenexport.zip", ".m4b"));
+                M4bAssembler.assemble(activity.getApplicationContext(), archive, m4b,
+                        stage -> activity.runOnUiThread(() -> {
+                            if (progress.isShowing()) progress.setMessage(stage);
+                        }));
                 activity.runOnUiThread(() -> {
-                    if (progress.isShowing()) progress.setMessage("Copying chapter archive to Downloads…");
+                    if (progress.isShowing()) progress.setMessage("Saving verified M4B to Downloads…");
                 });
-                Uri downloadsUri = copyToDownloads(activity, archive);
-                if (downloadsUri != null) cleanupPrivateWorkspace(archive, readMetaForExport);
+                Uri downloadsUri = copyToDownloads(activity, m4b);
+                if (downloadsUri != null) cleanupPrivateWorkspace(archive, readMetaForExport, m4b);
                 activity.runOnUiThread(() -> {
                     autoExportRunning = false;
                     clearPendingExport(activity);
                     if (progress.isShowing()) progress.dismiss();
                     if (downloadsUri != null) {
                         Intent share = new Intent(Intent.ACTION_SEND);
-                        share.setType("application/zip");
+                        share.setType("audio/mp4");
                         share.putExtra(Intent.EXTRA_STREAM, downloadsUri);
                         share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        activity.startActivity(Intent.createChooser(share, "Share chapter archive"));
+                        activity.startActivity(Intent.createChooser(share, "Share M4B audiobook"));
                     } else {
-                        new AlertDialog.Builder(activity).setTitle("Export ready")
-                                .setMessage("Saved export: " + archive.getAbsolutePath())
+                        new AlertDialog.Builder(activity).setTitle("M4B ready")
+                                .setMessage("Saved audiobook: " + m4b.getAbsolutePath())
                                 .setPositiveButton("OK", null).show();
                     }
                 });
@@ -997,7 +1002,8 @@ public final class OfflineAudioExportBridge {
         if (Build.VERSION.SDK_INT < 29) return null;
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, source.getName());
-        values.put(MediaStore.Downloads.MIME_TYPE, "application/zip");
+        values.put(MediaStore.Downloads.MIME_TYPE, source.getName().toLowerCase(Locale.ROOT).endsWith(".m4b")
+                ? "audio/mp4" : "application/zip");
         values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
         values.put(MediaStore.Downloads.IS_PENDING, 1);
         Uri uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
@@ -1251,7 +1257,7 @@ public final class OfflineAudioExportBridge {
         }
     }
 
-    private static void cleanupPrivateWorkspace(File archive, Object readMeta) {
+    private static void cleanupPrivateWorkspace(File archive, Object readMeta, File m4b) {
         try {
             String readId = readIdOf(readMeta);
             Object offline = readMeta.getClass().getMethod("getOfflineReadData").invoke(readMeta);
@@ -1262,6 +1268,7 @@ public final class OfflineAudioExportBridge {
                 deleteRecursively(bookDirectory);
             }
             archive.delete();
+            if (m4b != null) m4b.delete();
         } catch (Throwable ignored) {
             // Cleanup is best-effort; the verified Downloads copy is already safe.
         }
