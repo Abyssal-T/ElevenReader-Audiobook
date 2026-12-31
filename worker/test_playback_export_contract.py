@@ -46,6 +46,13 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", self.patch)
         self.assertIn("android.permission.BIND_JOB_SERVICE", self.patch)
 
+    def test_only_one_export_pipeline_can_mutate_shared_checkpoints_at_a_time(self):
+        wrapper = method_body(self.bridge, "public static Uri runExportRequest(")
+        self.assertIn("EXPORT_EXECUTION_LOCK.tryLock", wrapper)
+        self.assertIn("runExportRequestInternal(", wrapper)
+        self.assertIn("EXPORT_EXECUTION_LOCK.unlock()", wrapper)
+        self.assertIn("retrying from verified checkpoints", wrapper)
+
     def test_uidt_task_manager_stop_is_detected_and_notification_has_cancel_action(self):
         bridge_active = method_body(self.bridge, "private static boolean isUserInitiatedExportActive(")
         self.assertIn("PREF_UIDT_PROCESS_ID", bridge_active)

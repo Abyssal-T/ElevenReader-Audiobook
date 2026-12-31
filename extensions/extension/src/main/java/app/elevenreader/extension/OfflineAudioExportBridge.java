@@ -58,6 +58,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Constructor;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import androidx.work.Configuration;
 import androidx.work.BackoffPolicy;
 import androidx.work.Constraints;
@@ -147,6 +148,7 @@ public final class OfflineAudioExportBridge {
 
 
     private static final Object WORK_MANAGER_INIT_LOCK = new Object();
+    private static final ReentrantLock EXPORT_EXECUTION_LOCK = new ReentrantLock();
     private static volatile boolean workManagerInitializationAttempted;
 
     /**
@@ -1130,6 +1132,30 @@ public final class OfflineAudioExportBridge {
     public static Uri runExportRequest(Context context, File requestFile,
                                        ExportProgressListener progressListener,
                                        AtomicBoolean cancelSignal) throws IOException, JSONException {
+        long waitStarted = System.currentTimeMillis();
+        boolean locked = false;
+        while (!locked) {
+            if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
+            try {
+                locked = EXPORT_EXECUTION_LOCK.tryLock(250L, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Waiting for the previous audiobook export was interrupted.", interrupted);
+            }
+            if (!locked && System.currentTimeMillis() - waitStarted > 10L * 60L * 1000L) {
+                throw new IOException("Another audiobook export is still stopping; retrying from verified checkpoints.");
+            }
+        }
+        try {
+            return runExportRequestInternal(context, requestFile, progressListener, cancelSignal);
+        } finally {
+            EXPORT_EXECUTION_LOCK.unlock();
+        }
+    }
+
+    private static Uri runExportRequestInternal(Context context, File requestFile,
+                                                ExportProgressListener progressListener,
+                                                AtomicBoolean cancelSignal) throws IOException, JSONException {
         if (context == null || requestFile == null || !requestFile.isFile()) {
             throw new IOException("The saved export request is missing.");
         }
