@@ -49,7 +49,7 @@ The patch uses ElevenReader's own generated TTS chapter audio. It does not bundl
 
 The patch hooks the verified AccountScreenUI composable and adds a visible Patch diagnostics · Logs & crash report entry to the account/settings content. Tapping it opens the existing diagnostics dialog and share flow. The logger records startup checkpoints, patch events, uncaught exception stack traces, and a logcat dump on crash.
 
-The entry is currently implemented as a native Android overlay attached to the account screen's content root, not as a native Compose list row. It still requires visual and navigation validation on the target device.
+The entry is implemented as a native Android overlay attached to the account screen's content root, not as a native Compose list row. It opens the M4B export-mode setting or a selectable diagnostic-log view with Copy visible text and Save full .txt. The active log is written to app-specific storage; MediaStore is used only after the user explicitly saves the full log to Downloads. It still requires visual and navigation validation on the target device.
 
 ## Retained experimental code
 
@@ -59,13 +59,13 @@ The Python/FFmpeg worker remains useful for CI regression tests and manual recov
 
 ## CI validation
 
-Latest published bundle: v0.1.38.
+Latest published bundle: v0.1.39.
 
 Latest completed CI run:
 - Worker and large-book regression tests: passed.
 - Morphe bundle build and Android API checks: passed.
 - Release publication: passed.
-- The published MPP v0.1.38 is approximately 22.2 MB, including the FFmpegKit native runtime payload.
+- The published MPP v0.1.39 is approximately 22.2 MB, including the FFmpegKit native runtime payload.
 
 These checks prove that the source compiles, the patch bundle is built, the native payload is packaged, and the separate worker tests pass. They do not prove that FFmpeg loads successfully inside ElevenReader on a physical device.
 
