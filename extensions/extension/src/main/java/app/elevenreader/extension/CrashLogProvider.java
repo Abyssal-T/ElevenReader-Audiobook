@@ -2,6 +2,7 @@ package app.elevenreader.extension;
 
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -90,6 +91,45 @@ public final class CrashLogProvider {
                 // Keep initialization retryable if a later activity creation succeeds.
                 initialized = false;
             }
+        }
+    }
+
+    /** Append a compact event from the exporter without allowing logging to break the app. */
+    public static void recordEvent(String message) {
+        if (!initialized) return;
+        append("EVENT " + new Date() + " " + (message == null ? "" : message));
+    }
+
+    /** Opens the current diagnostic log in Android's share sheet. */
+    public static void shareLog(Context context) {
+        if (context == null) return;
+        try {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            if (logFile != null && logFile.isFile()) {
+                try (java.io.FileInputStream input = new java.io.FileInputStream(logFile)) {
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
+                }
+            } else if (logUri != null && resolver != null) {
+                try (java.io.InputStream input = resolver.openInputStream(logUri)) {
+                    if (input != null) {
+                        byte[] buffer = new byte[8192];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
+                    }
+                }
+            }
+            String content = bytes.toString("UTF-8");
+            if (content.isEmpty()) content = "No diagnostic log is available yet.";
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("text/plain");
+            intent.putExtra(Intent.EXTRA_SUBJECT, "ElevenReader patch debug log");
+            intent.putExtra(Intent.EXTRA_TEXT, content);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(Intent.createChooser(intent, "Share debug log"));
+        } catch (Throwable failure) {
+            Log.e(TAG, "Unable to share diagnostic log", failure);
         }
     }
 
