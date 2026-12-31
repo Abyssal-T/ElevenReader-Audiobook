@@ -1536,7 +1536,6 @@ public final class OfflineAudioExportBridge {
     private static boolean hasReadMetaShape(Object value) {
         try {
             value.getClass().getMethod("getReadId");
-            value.getClass().getMethod("getOfflineReadData");
             value.getClass().getMethod("getChapters");
             return true;
         } catch (Throwable ignored) {
@@ -1703,16 +1702,6 @@ public final class OfflineAudioExportBridge {
 
     private static boolean sameRead(String expected, Object readMeta) {
         return expected != null && expected.equals(readIdOf(readMeta));
-    }
-
-    private static boolean isOfflineReady(Object readMeta) {
-        try {
-            Object offline = readMeta.getClass().getMethod("getOfflineReadData").invoke(readMeta);
-            Object status = offline == null ? null : offline.getClass().getMethod("getStatus").invoke(offline);
-            return status != null && "READY".equals(status.toString());
-        } catch (Throwable ignored) {
-            return false;
-        }
     }
 
     private static Object invokeOriginalCallback(Object callback, Object action) {
