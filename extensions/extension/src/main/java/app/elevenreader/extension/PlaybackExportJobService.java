@@ -1,0 +1,299 @@
+package app.elevenreader.extension;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.job.JobParameters;
+import android.app.job.JobService;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
+import android.os.PersistableBundle;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Android 14+ user-initiated data-transfer execution path.
+ *
+ * The audio is obtained from ElevenReader's normal network playback stream. UIDT
+ * jobs are started by the visible user action, require network connectivity, and
+ * avoid the long-running WorkManager/job quotas that can interrupt huge books.
+ */
+public final class PlaybackExportJobService extends JobService {
+    private static final String PREFS = "elevenreader_audiobook_export";
+    private static final String PREF_JOB_ID = "uidt_job_id";
+    private static final String PREF_STATE = "uidt_state";
+    private static final String PREF_STAGE = "uidt_stage";
+    private static final String PREF_ERROR = "uidt_error";
+    private static final String PREF_RUNNING = "uidt_running";
+    private static final String PREF_CANCEL_REQUESTED = "uidt_cancel_requested";
+    private static final String KEY_REQUEST_PATH = "request_path";
+    private static final int NOTIFICATION_ID = 0xE117;
+    private static final int COMPLETION_NOTIFICATION_ID = 0xE118;
+    private static final String CHANNEL_ID = "elevenreader_uidt_export";
+    private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool();
+    private final ConcurrentHashMap<Integer, ActiveJob> activeJobs = new ConcurrentHashMap<>();
+
+    private static final class ActiveJob {
+        final JobParameters parameters;
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final AtomicBoolean stopped = new AtomicBoolean(false);
+        ActiveJob(JobParameters parameters) { this.parameters = parameters; }
+    }
+
+    @Override
+    public boolean onStartJob(JobParameters parameters) {
+        PersistableBundle extras = parameters.getExtras();
+        String requestPath = extras == null ? null : extras.getString(KEY_REQUEST_PATH);
+        SharedPreferences preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        int currentJobId = preferences.getInt(PREF_JOB_ID, -1);
+        if (parameters.getJobId() != currentJobId || requestPath == null
+                || requestPath.trim().isEmpty() || !new File(requestPath).isFile()) {
+            CrashLogProvider.recordEvent("uidt_export_job_rejected_missing_or_stale_request");
+            return false;
+        }
+        ActiveJob active = new ActiveJob(parameters);
+        activeJobs.put(parameters.getJobId(), active);
+        preferences.edit().putBoolean(PREF_RUNNING, true)
+                .putString(PREF_STATE, "RUNNING")
+                .putString(PREF_STAGE, "Starting playback capture")
+                .remove(PREF_ERROR).commit();
+        try {
+            ensureChannel();
+            setJobNotification(parameters, notification("Creating M4B audiobook",
+                    "Starting playback capture", 0, 0), false);
+        } catch (Throwable failure) {
+            preferences.edit().putBoolean(PREF_RUNNING, false)
+                    .putString(PREF_STATE, "FAILED")
+                    .putString(PREF_ERROR, failure.getMessage() == null
+                            ? failure.getClass().getSimpleName() : failure.getMessage()).commit();
+            activeJobs.remove(parameters.getJobId());
+            CrashLogProvider.recordException("Could not start user-initiated audiobook job notification", failure);
+            return false;
+        }
+        EXECUTOR.execute(() -> execute(active, requestPath));
+        return true;
+    }
+
+    private void execute(ActiveJob active, String requestPath) {
+        JobParameters parameters = active.parameters;
+        int jobId = parameters.getJobId();
+        SharedPreferences preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        boolean retry = false;
+        String terminalState = "COMPLETED";
+        String terminalStage = "M4B saved to Downloads";
+        try {
+            if (active.cancelled.get()) throw new IOException("Export cancelled.");
+            if (!OfflineAudioExportBridge.ensurePlaybackServiceAvailable(getApplicationContext())) {
+                throw new IOException("ElevenReader playback service is not available yet; retrying.");
+            }
+            JSONObject request = new JSONObject(readRequest(requestPath));
+            Uri output = OfflineAudioExportBridge.runExportRequest(
+                    getApplicationContext(), new File(requestPath), new OfflineAudioExportBridge.ExportProgressListener() {
+                        @Override public void onProgress(int completed, int total) {
+                            updateStage(active, "Capturing chapters " + completed + " / " + total, completed, total);
+                        }
+                        @Override public void onStage(String stage) {
+                            updateStage(active, stage, 0, 0);
+                        }
+                        @Override public void onRangeStarted(long total) {
+                            updateStage(active, "Generating playback audio", 0, 0);
+                        }
+                        @Override public void onRangeProgress(long captured, long total) {
+                            int percent = total <= 0 ? 0 : (int) Math.min(100L, captured * 100L / total);
+                            updateStage(active, "Generating playback audio " + percent + "%", percent, 100);
+                        }
+                        @Override public void onAssemblyProgress(int percent) {
+                            updateStage(active, "Assembling M4B " + percent + "%", percent, 100);
+                        }
+                        @Override public void onCopyProgress(long copied, long total) {
+                            int percent = total <= 0 ? 0 : (int) Math.min(100L, copied * 100L / total);
+                            updateStage(active, "Saving M4B " + percent + "%", percent, 100);
+                        }
+                    }, active.cancelled);
+            if (output == null) throw new IOException("Export completed without a published Downloads file.");
+            postCompletionNotification(output);
+        } catch (Throwable failure) {
+            String message = failure.getMessage() == null
+                    ? failure.getClass().getSimpleName() : failure.getMessage();
+            if (active.cancelled.get() || "Export cancelled.".equals(message)) {
+                terminalState = "PAUSED";
+                terminalStage = "Export paused; verified chapters are kept.";
+                preferences.edit().putBoolean(PREF_CANCEL_REQUESTED, true).commit();
+                OfflineAudioExportBridge.markExportPaused(getApplicationContext(), null, null);
+            } else if (isRetryable(failure, message)) {
+                retry = true;
+                terminalState = "RETRYING";
+                terminalStage = "Waiting to resume from verified chapter checkpoints.";
+                CrashLogProvider.recordException("Transient user-initiated audiobook export failure", failure);
+            } else {
+                terminalState = "FAILED";
+                terminalStage = "Export failed; verified checkpoints are kept.";
+                preferences.edit().putString(PREF_ERROR, message).commit();
+                OfflineAudioExportBridge.markExportPaused(getApplicationContext(), null, null);
+                CrashLogProvider.recordException("User-initiated audiobook export failed", failure);
+            }
+        } finally {
+            activeJobs.remove(jobId);
+            if (!active.stopped.get()) {
+                preferences.edit().putBoolean(PREF_RUNNING, false)
+                        .putString(PREF_STATE, terminalState)
+                        .putString(PREF_STAGE, terminalStage).commit();
+                jobFinished(parameters, retry);
+            }
+        }
+    }
+
+    @Override
+    public boolean onStopJob(JobParameters parameters) {
+        int jobId = parameters.getJobId();
+        ActiveJob active = activeJobs.get(jobId);
+        if (active != null) {
+            active.stopped.set(true);
+            active.cancelled.set(true);
+        }
+        SharedPreferences preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        boolean replacedByNewRequest = preferences.getInt(PREF_JOB_ID, -1) != jobId;
+        boolean appCancelled = preferences.getBoolean(PREF_CANCEL_REQUESTED, false);
+        boolean userStopped = Build.VERSION.SDK_INT >= 31 && Api31.stopReasonIsUser(parameters);
+        boolean reschedule = !replacedByNewRequest && !appCancelled && !userStopped;
+        preferences.edit().putBoolean(PREF_RUNNING, false)
+                .putString(PREF_STATE, reschedule ? "RETRYING" : "PAUSED")
+                .putString(PREF_STAGE, reschedule
+                        ? "System interrupted export; resuming from verified chapters."
+                        : "Export paused; verified chapters are kept.").commit();
+        if (!reschedule) OfflineAudioExportBridge.markExportPaused(getApplicationContext(), null, null);
+        CrashLogProvider.recordEvent("uidt_export_job_stopped id=" + jobId
+                + " reschedule=" + reschedule + " userStopped=" + userStopped);
+        return reschedule;
+    }
+
+    private void updateStage(ActiveJob active, String stage, int progress, int total) {
+        if (active.cancelled.get() || active.stopped.get()) return;
+        SharedPreferences preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        preferences.edit().putString(PREF_STAGE, stage).putString(PREF_STATE, "RUNNING").commit();
+        try {
+            setJobNotification(active.parameters, notification("Creating M4B audiobook",
+                    stage, progress, total), false);
+        } catch (Throwable failure) {
+            CrashLogProvider.recordEvent("uidt_export_notification_update_failed="
+                    + failure.getClass().getSimpleName());
+        }
+    }
+
+    private void ensureChannel() {
+        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager != null && Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(new NotificationChannel(
+                    CHANNEL_ID, "Audiobook export", NotificationManager.IMPORTANCE_LOW));
+        }
+    }
+
+    private Notification notification(String title, String text, int progress, int total) {
+        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
+        builder.setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(title).setContentText(text)
+                .setOngoing(true).setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_PROGRESS);
+        if (total > 0) builder.setProgress(total, Math.max(0, Math.min(progress, total)), false);
+        else builder.setProgress(0, 0, true);
+        return builder.build();
+    }
+
+    private void setJobNotification(JobParameters parameters, Notification notification, boolean detach) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            Api34.setNotification(this, parameters, notification,
+                    detach ? JobService.JOB_END_NOTIFICATION_POLICY_DETACH
+                            : JobService.JOB_END_NOTIFICATION_POLICY_REMOVE);
+        }
+    }
+
+    private void postCompletionNotification(Uri output) {
+        try {
+            ensureChannel();
+            Intent open = new Intent(Intent.ACTION_VIEW);
+            open.setDataAndType(output, "audio/mp4");
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            PendingIntent pending = PendingIntent.getActivity(this, COMPLETION_NOTIFICATION_ID, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
+            builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle("M4B audiobook saved")
+                    .setContentText("Tap to open the audiobook from Downloads.")
+                    .setContentIntent(pending).setAutoCancel(true);
+            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) manager.notify(COMPLETION_NOTIFICATION_ID, builder.build());
+        } catch (Throwable failure) {
+            CrashLogProvider.recordEvent("uidt_export_completion_notification_failed="
+                    + failure.getClass().getSimpleName());
+        }
+    }
+
+    private static String readRequest(String path) throws IOException {
+        File file = new File(path);
+        if (!file.isFile() || file.length() <= 0 || file.length() > 16L * 1024L * 1024L) {
+            throw new IOException("The saved export request is missing or invalid.");
+        }
+        byte[] bytes = new byte[(int) file.length()];
+        try (java.io.FileInputStream input = new java.io.FileInputStream(file)) {
+            int offset = 0;
+            while (offset < bytes.length) {
+                int read = input.read(bytes, offset, bytes.length - offset);
+                if (read < 0) throw new IOException("The saved export request is truncated.");
+                offset += read;
+            }
+        }
+        return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static boolean isRetryable(Throwable failure, String message) {
+        if (message.contains("not initialized") || message.contains("not available yet")
+                || message.contains("retrying")) return true;
+        if (!(failure instanceof IOException)) return false;
+        String value = message.toLowerCase(java.util.Locale.ROOT);
+        return !(value.contains("drm") || value.contains("invalid") || value.contains("required")
+                || value.contains("select at least") || value.contains("could not create")
+                || value.contains("missing export request") || value.contains("not contiguous")
+                || value.contains("could not save it to downloads") || value.contains("no space left")
+                || value.contains("permission denied") || value.contains("ffmpeg")
+                || value.contains("m4b assembly") || value.contains("overlap")
+                || value.contains("exceeds safety limit"));
+    }
+
+    @Override
+    public void onDestroy() {
+        for (ActiveJob active : activeJobs.values()) {
+            active.cancelled.set(true);
+            active.stopped.set(true);
+        }
+        activeJobs.clear();
+        super.onDestroy();
+    }
+
+    @androidx.annotation.RequiresApi(34)
+    private static final class Api34 {
+        static void setNotification(JobService service, JobParameters parameters,
+                                    Notification notification, int endPolicy) {
+            service.setNotification(parameters, NOTIFICATION_ID, notification, endPolicy);
+        }
+    }
+
+    @androidx.annotation.RequiresApi(31)
+    private static final class Api31 {
+        static boolean stopReasonIsUser(JobParameters parameters) {
+            return parameters.getStopReason() == JobParameters.STOP_REASON_USER;
+        }
+    }
+}

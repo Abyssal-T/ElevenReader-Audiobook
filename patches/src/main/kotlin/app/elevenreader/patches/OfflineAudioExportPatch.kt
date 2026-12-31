@@ -89,7 +89,8 @@ val offlineAudioExportPatch = patch(
                 "android.permission.ACCESS_NETWORK_STATE",
                 "android.permission.RECEIVE_BOOT_COMPLETED",
                 "android.permission.FOREGROUND_SERVICE",
-                "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
+                "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+                "android.permission.RUN_USER_INITIATED_JOBS"
             )
             permissions.forEach { permission ->
                 if (manifest.elements("uses-permission").none {
@@ -128,6 +129,12 @@ val offlineAudioExportPatch = patch(
                 setAttribute("android:enabled", "true")
                 setAttribute("android:directBootAware", "false")
                 setAttribute("android:foregroundServiceType", "dataSync")
+            }
+            ensureService("app.elevenreader.extension.PlaybackExportJobService") {
+                setAttribute("android:permission", "android.permission.BIND_JOB_SERVICE")
+                setAttribute("android:exported", "false")
+                setAttribute("android:enabled", "true")
+                setAttribute("android:directBootAware", "false")
             }
             ensureReceiver("androidx.work.impl.utils.ForceStopRunnable\$BroadcastReceiver") {
                 setAttribute("android:enabled", "true")

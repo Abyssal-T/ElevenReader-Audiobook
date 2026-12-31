@@ -46,6 +46,21 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", self.patch)
         self.assertIn("android.permission.BIND_JOB_SERVICE", self.patch)
 
+    def test_android_14_plus_uses_user_initiated_transfer_jobs(self):
+        self.assertIn("setUserInitiated(true)", self.bridge)
+        self.assertIn("setPersisted(true)", self.bridge)
+        self.assertIn("JobInfo.NETWORK_TYPE_ANY", self.bridge)
+        self.assertIn("PlaybackExportJobService.class", self.bridge)
+        self.assertIn("android.permission.RUN_USER_INITIATED_JOBS", self.patch)
+        self.assertIn("app.elevenreader.extension.PlaybackExportJobService", self.patch)
+        service_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
+        service = service_path.read_text(encoding="utf-8")
+        self.assertIn("extends JobService", service)
+        self.assertIn("setNotification", service)
+        self.assertIn("jobFinished(parameters, retry)", service)
+        self.assertIn("return reschedule;", service)
+        self.assertIn("runExportRequest(", service)
+
     def test_worker_requires_foreground_execution_and_isolates_completion_notification(self):
         body = method_body(self.worker, "public Result doWork()")
         self.assertLess(body.index("setForegroundAsync(foregroundInfo"), body.index("runExportRequest("))
