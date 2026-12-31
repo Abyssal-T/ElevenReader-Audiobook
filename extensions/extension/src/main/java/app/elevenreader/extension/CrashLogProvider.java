@@ -42,7 +42,10 @@ import java.util.Locale;
 public final class CrashLogProvider {
     private static final String TAG = "ElevenReaderDiag";
     private static final Object LOCK = new Object();
-    private static final long MAX_LOG_BYTES = 50L * 1024L * 1024L;
+    private static final long MAX_LOG_BYTES = 32L * 1024L * 1024L;
+    private static final int MAX_LOG_BACKUPS = 3;
+    private static volatile java.lang.Process logcatProcess;
+    private static volatile Thread logcatThread;
     private static final int MAX_DISPLAY_BYTES = 1024 * 1024;
     private static volatile boolean initialized;
     private static volatile File logFile;
@@ -58,7 +61,7 @@ public final class CrashLogProvider {
                 Context app = context.getApplicationContext();
                 if (app == null) app = context;
                 String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
-                String name = "ElevenReader-" + stamp + "-pid" + Process.myPid() + ".txt";
+                String name = "ElevenReader-persistent.txt";
 
                 File directory = app.getExternalFilesDir("log");
                 if (directory == null || (!directory.isDirectory() && !directory.mkdirs())) {
@@ -80,12 +83,85 @@ public final class CrashLogProvider {
                 append("pid=" + Process.myPid());
                 append("log_path=" + logFile.getAbsolutePath());
                 installCrashHandler();
-                append("startup_logcat_capture=deferred_until_uncaught_exception");
+                append("process_start pid=" + Process.myPid());
+                dumpPreviousProcessLogcat(directory);
+                startLogcatCapture();
+                append("logcat_capture=started_for_own_process");
                 Log.i(TAG, "Diagnostic logger initialized: " + logFile);
             } catch (Throwable failure) {
                 Log.e(TAG, "Diagnostic logger initialization failed", failure);
                 initialized = false;
             }
+        }
+    }
+
+    /** Continuously retain all logcat records visible to this application process. */
+    private static void startLogcatCapture() {
+        if (logcatThread != null && logcatThread.isAlive()) return;
+        Thread thread = new Thread(() -> {
+            java.lang.Process process = null;
+            try {
+                process = Runtime.getRuntime().exec(new String[] {
+                        "logcat", "-v", "threadtime", "--pid=" + Process.myPid(), "*:V"
+                });
+                logcatProcess = process;
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) append("LOGCAT " + line);
+                }
+                append("logcat_capture_stopped exit=" + process.waitFor());
+            } catch (Throwable failure) {
+                append("logcat_capture_failed " + failure);
+                Log.e(TAG, "Continuous logcat capture failed", failure);
+            } finally {
+                if (process != null) process.destroy();
+                logcatProcess = null;
+            }
+        }, "ElevenReader-Persistent-Logcat");
+        thread.setDaemon(true);
+        logcatThread = thread;
+        thread.start();
+    }
+
+    /** Recover buffered logcat from the last process after a crash or force-stop. */
+    private static void dumpPreviousProcessLogcat(File directory) {
+        File pidFile = new File(directory, "last-process-pid.txt");
+        int previousPid = -1;
+        try {
+            if (pidFile.isFile()) {
+                String value = new String(java.nio.file.Files.readAllBytes(pidFile.toPath()),
+                        StandardCharsets.UTF_8).trim();
+                previousPid = Integer.parseInt(value);
+            }
+        } catch (Throwable failure) {
+            append("previous_pid_read_failed " + failure);
+        }
+        if (previousPid > 0 && previousPid != Process.myPid()) {
+            java.lang.Process process = null;
+            try {
+                append("=== PREVIOUS PROCESS LOGCAT pid=" + previousPid + " ===");
+                process = Runtime.getRuntime().exec(new String[] {
+                        "logcat", "-d", "-v", "threadtime", "--pid=" + previousPid, "-t", "10000", "*:V"
+                });
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) append("PREVIOUS_LOGCAT " + line);
+                }
+                process.waitFor();
+                append("=== END PREVIOUS PROCESS LOGCAT ===");
+            } catch (Throwable failure) {
+                append("previous_process_logcat_recovery_failed " + failure);
+            } finally {
+                if (process != null) process.destroy();
+            }
+        }
+        try (FileOutputStream output = new FileOutputStream(pidFile, false)) {
+            output.write(Integer.toString(Process.myPid()).getBytes(StandardCharsets.UTF_8));
+            output.getFD().sync();
+        } catch (Throwable failure) {
+            append("current_pid_persist_failed " + failure);
         }
     }
 
@@ -265,18 +341,29 @@ public final class CrashLogProvider {
         synchronized (LOCK) {
             try {
                 if (logFile == null) return;
-                if (logFile.length() > MAX_LOG_BYTES) {
+                if (logFile.length() >= MAX_LOG_BYTES) {
+                    for (int i = MAX_LOG_BACKUPS; i >= 1; i--) {
+                        File destination = new File(logFile.getParentFile(), logFile.getName() + "." + i);
+                        File source = i == 1 ? logFile
+                                : new File(logFile.getParentFile(), logFile.getName() + "." + (i - 1));
+                        if (i == MAX_LOG_BACKUPS && destination.exists()) destination.delete();
+                        if (source.exists() && !source.renameTo(destination)) {
+                            throw new java.io.IOException("Could not rotate persistent diagnostic log.");
+                        }
+                    }
                     try (FileOutputStream output = new FileOutputStream(logFile, false)) {
-                        output.write(("=== Log truncated after reaching " + MAX_LOG_BYTES + " bytes ===\n")
+                        output.write(("=== CONTINUED LOG " + new Date() + "\\n")
                                 .getBytes(StandardCharsets.UTF_8));
+                        output.getFD().sync();
                     }
                 }
                 try (FileOutputStream output = new FileOutputStream(logFile, true)) {
-                    output.write((value + "\n").getBytes(StandardCharsets.UTF_8));
+                    output.write((value + "\\n").getBytes(StandardCharsets.UTF_8));
                     output.flush();
+                    output.getFD().sync();
                 }
             } catch (Throwable failure) {
-                Log.e(TAG, "Unable to append diagnostic log", failure);
+                Log.e(TAG, "Unable to append persistent diagnostic log", failure);
             }
         }
     }
