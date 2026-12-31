@@ -119,7 +119,10 @@ public final class OfflineAudioExportBridge {
         }
     }
 
-    public static void onActivityResumed() {\n        tryAutoExport(getCurrentActivity());\n    }\n
+    public static void onActivityResumed() {
+        tryAutoExport(getCurrentActivity());
+    }
+
     private static void tryAutoExport(Activity activity) {
         if (activity == null || activity.isFinishing() || autoExportRunning) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
