@@ -1,6 +1,8 @@
 package app.elevenreader.extension;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.util.Base64;
 
 import com.arthenica.ffmpegkit.FFmpegKit;
@@ -86,6 +88,7 @@ public final class M4bAssembler {
                 int chunks = parseInt(fields[3]);
                 String hash = fields[4].toLowerCase(Locale.ROOT);
                 String title = decode(fields[5]);
+                if (title.trim().isEmpty()) title = "Chapter " + (i + 1);
                 long durationMs = parseLong(fields[6]);
                 if (index != i || bytes <= 0 || chunks <= 0 || durationMs <= 0
                         || !hash.matches("[0-9a-f]{64}")) {
@@ -100,7 +103,7 @@ public final class M4bAssembler {
                 chapters.add(new ChapterFile(index, audio, title, durationMs));
             }
 
-            File cover = findCover(root);
+            File cover = findCover(root, work);
             File concat = new File(work, "chapters.concat");
             try (FileOutputStream stream = new FileOutputStream(concat)) {
                 for (ChapterFile chapter : chapters) {
@@ -135,7 +138,7 @@ public final class M4bAssembler {
             if (cover != null) command.append(" -i ").append(quote(cover.getAbsolutePath()));
             command.append(" -map 0:a:0");
             if (cover != null) {
-                command.append(" -map 2:v:0 -c:v mjpeg -frames:v 1 -disposition:v:0 attached_pic")
+                command.append(" -map 2:v:0 -c:v copy -disposition:v:0 attached_pic")
                         .append(" -metadata:s:v:0 title=Cover -metadata:s:v:0 comment=Cover_front");
             }
             command.append(" -map_metadata 1 -map_chapters 1 -c:a aac -profile:a aac_low")
@@ -159,7 +162,7 @@ public final class M4bAssembler {
 
             checkCancelled(cancelSignal);
             notify(listener, "Verifying M4B audio and chapter navigation…");
-            String probeCommand = "-v error -show_entries format=duration:stream=codec_name:chapter=id -of json "
+            String probeCommand = "-v error -show_entries format=duration:stream=codec_name,disposition:chapter=id,start_time,end_time:chapter_tags=title -of json "
                     + quote(temporaryOutput.getAbsolutePath());
             com.arthenica.ffmpegkit.FFprobeSession probe = FFprobeKit.execute(probeCommand);
             if (!ReturnCode.isSuccess(probe.getReturnCode())) {
@@ -168,12 +171,38 @@ public final class M4bAssembler {
             JSONObject report = new JSONObject(probe.getOutput());
             JSONArray streams = report.optJSONArray("streams");
             JSONArray outputChapters = report.optJSONArray("chapters");
+            double formatDuration = report.optJSONObject("format") == null
+                    ? 0d : report.getJSONObject("format").optDouble("duration", 0d);
             if (streams == null || streams.length() == 0
                     || !"aac".equalsIgnoreCase(streams.getJSONObject(0).optString("codec_name"))
                     || outputChapters == null || outputChapters.length() != total
-                    || report.optJSONObject("format") == null
-                    || report.getJSONObject("format").optDouble("duration", 0d) <= 0d) {
+                    || formatDuration <= 0d) {
                 throw new IOException("The finished file failed AAC audio, duration, or chapter-count validation.");
+            }
+            double previousEnd = 0d;
+            for (int i = 0; i < outputChapters.length(); i++) {
+                JSONObject chapter = outputChapters.getJSONObject(i);
+                double start = chapter.optDouble("start_time", -1d);
+                double end = chapter.optDouble("end_time", -1d);
+                JSONObject tags = chapter.optJSONObject("tags");
+                String chapterTitle = tags == null ? "" : tags.optString("title", "");
+                if (start < 0d || end <= start || start < previousEnd - 0.1d
+                        || chapterTitle.trim().isEmpty()) {
+                    throw new IOException("Chapter navigation validation failed at chapter " + (i + 1) + ".");
+                }
+                previousEnd = end;
+            }
+            if (previousEnd > formatDuration + 0.5d) {
+                throw new IOException("Chapter navigation extends beyond the finished audiobook duration.");
+            }
+            if (cover != null) {
+                if (streams.length() < 2) throw new IOException("The requested cover art is missing from the M4B.");
+                JSONObject coverStream = streams.getJSONObject(1);
+                JSONObject disposition = coverStream.optJSONObject("disposition");
+                if (!"mjpeg".equalsIgnoreCase(coverStream.optString("codec_name"))
+                        || disposition == null || disposition.optInt("attached_pic", 0) != 1) {
+                    throw new IOException("The finished M4B cover art failed validation.");
+                }
             }
 
             checkCancelled(cancelSignal);
@@ -252,15 +281,36 @@ public final class M4bAssembler {
         return properties;
     }
 
-    private static File findCover(File directory) throws IOException {
-        for (String name : new String[]{"cover.jpg", "cover.png"}) {
-            File cover = new File(directory, name);
-            if (cover.isFile() && cover.length() > 0) {
-                if (cover.length() > MAX_COVER_BYTES) throw new IOException("Cover image exceeds its size limit.");
-                return cover;
+    private static File findCover(File directory, File work) {
+        File jpg = new File(directory, "cover.jpg");
+        if (jpg.isFile() && jpg.length() > 0 && jpg.length() <= MAX_COVER_BYTES) return jpg;
+
+        File png = new File(directory, "cover.png");
+        if (!png.isFile() || png.length() <= 0 || png.length() > MAX_COVER_BYTES) return null;
+        Bitmap bitmap = null;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(png.getAbsolutePath(), bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+            int sample = 1;
+            while (Math.max(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2;
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = sample;
+            bitmap = BitmapFactory.decodeFile(png.getAbsolutePath(), options);
+            if (bitmap == null) return null;
+            File converted = new File(work, "cover.jpg");
+            try (FileOutputStream output = new FileOutputStream(converted)) {
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)) return null;
+                output.flush();
+                output.getFD().sync();
             }
+            return converted.isFile() && converted.length() > 0 ? converted : null;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
         }
-        return null;
     }
 
     private static void writeMetadata(File file, List<ChapterFile> chapters,
