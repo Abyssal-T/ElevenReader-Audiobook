@@ -41,7 +41,7 @@ Exact fingerprints for these methods and data accessors are recorded in the
 patch source. The earlier `EnrichedAudioChunk` fingerprints describe a related
 model but are not the actual WebSocket callback's emitted event shape.
 
-The capture bridge is still not called by ElevenReader. The remaining blocker
+Added `PlaybackCacheArchiveExporter`. It validates complete per-chapter chunk sequences, concatenates audio chunks in order, computes chapter SHA-256 hashes, writes the schema-2 manifest, and produces the ZIP archive format accepted by `worker/assemble_offline_export.py`. This connects the patch-owned cache to the existing M4B assembly pipeline, but does not yet invoke FFmpeg or create the final M4B itself.\n\nThe capture bridge is still not called by ElevenReader. The remaining blocker
 is mapping the stream's read/voice/session/chapter identity and the relationship
 between audio and alignment events across retries. The callback's captured
 fields include a session UUID and page-progress state, but those alone do not
