@@ -15,29 +15,36 @@ The entry is currently implemented as a native Android overlay attached to
 the account screen's content root, not as a native Compose list row. It
 requires visual and navigation validation on the target device.
 
-## Normal-playback audio capture
+## Normal-playback audio capture foundation
 
 Added `PlaybackAudioChunkCache`, a patch-owned durable chunk store for
-audio bytes already emitted by ElevenReader's normal generation path. It
-does not request generation, read or alter player buffers, or invoke the
-offline downloader. Its API provides:
+audio bytes already emitted by ElevenReader's normal generation path.
+Added `PlaybackStreamCaptureBridge`, a bounded single-writer background
+handoff so a future stream adapter can enqueue a complete chunk without
+performing Base64 decoding or disk I/O on the app's callback thread.
 
-- per-book, per-voice, per-chapter, per-chunk isolation;
-- atomic audio and metadata writes with fsync;
-- SHA-256 integrity verification when listing cached chunks;
-- idempotent duplicate delivery and rejection of conflicting chunk data;
-- character alignment offsets and an explicit final-chunk marker;
-- recovery by enumerating only complete, verified audio/metadata pairs.
+The cache provides per-book/voice/chapter/chunk isolation, atomic audio and
+metadata writes with fsync, SHA-256 verification, duplicate idempotency,
+conflicting-payload rejection, character range metadata, final-chunk state,
+and recovery by enumerating verified chunk pairs. The handoff records
+success, failure, and queue-saturation events in diagnostics.
 
-This is the storage foundation only. It is not yet wired to
-`TextStreamServiceImpl`; no normal-playback capture hook or end-to-end M4B
-generation from this cache is claimed as implemented. The exact production
-stream callback and its retry/chunk identity semantics must be verified
-before installing a hook, to avoid disrupting ordinary reading/playback.
+The supplied ElevenReader 1.7.42 APKM was inspected and yielded exact
+candidate fingerprints for:
+- `TextStreamServiceImpl$streamAttempt$webSocket$1.onMessage(WebSocket, String)`;
+- `EnrichedAudioChunk.getAudio()` and `isFinal()`;
+- `EnrichedAudioChunk.getAlignment()`;
+- alignment character, start-time, and duration getters.
+
+These are verified DEX descriptors, not yet a validated injection point.
+The capture bridge is not yet called by ElevenReader. Stable book/voice/
+chapter identity, chunk ordering across retries, and character offsets must
+be mapped from the actual stream state before adding the hook. No normal
+playback capture or end-to-end M4B generation from this cache is claimed.
 
 ## Existing export pipeline
 
 The project retains its checkpointed chapter archive exporter, alignment-aware
 chapter extraction, Python/FFmpeg M4B assembler, and Termux assembly helper.
-Previous CI evidence remains in git history; target-device validation is not
-claimed.
+CI validates the bundle and existing large-book worker tests; target-device
+validation is not claimed.
