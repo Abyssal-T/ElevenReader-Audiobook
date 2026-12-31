@@ -98,3 +98,18 @@ internal object ComponentActivityOnResumeFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf()
 )
+
+
+/** Account/settings page composable in ElevenReader 1.7.42. */
+internal object AccountScreenUiFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/readerapp/ui/screens/authenticated/account/AccountScreenKt;",
+    name = "AccountScreenUI",
+    returnType = "V",
+    parameters = listOf(
+        "Lio/elevenlabs/readerapp/ui/screens/authenticated/account/AccountState;",
+        "Lkv3;",
+        "Lio/elevenlabs/readerapp/ui/screens/authenticated/account/AccountNavigator;",
+        "Lds1;",
+        "I"
+    )
+)
