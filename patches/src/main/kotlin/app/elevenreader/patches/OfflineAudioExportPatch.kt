@@ -120,7 +120,6 @@ val offlineAudioExportPatch = patch(
             0,
             """
                 invoke-static { p1 }, $CRASH_LOGGER->initialize(Landroid/content/Context;)V
-                invoke-static { p1 }, $EXPORT_BRIDGE->initializeWorkManager(Landroid/content/Context;)V
                 invoke-static { p1 }, $CRASH_LOGGER->beforePairIpLicense(Landroid/content/Context;)V
             """
         )
