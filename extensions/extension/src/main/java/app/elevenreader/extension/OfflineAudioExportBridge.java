@@ -271,6 +271,43 @@ public final class OfflineAudioExportBridge {
         field.set(target, value);
     }
 
+    private static Object createSilentSoundscapeIntentProvider(Object original)
+            throws ReflectiveOperationException {
+        ClassLoader loader = original.getClass().getClassLoader();
+        Class<?> intentProviderType = Class.forName(
+                "io.elevenlabs.domain.services.player.SoundscapeIntentProvider", false, loader);
+        Object silentIntentProvider = java.lang.reflect.Proxy.newProxyInstance(
+                loader, new Class<?>[]{intentProviderType}, (proxy, method, args) -> {
+                    if ("toString".equals(method.getName())) return "SilentSoundscapeIntentProvider";
+                    if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
+                    if ("equals".equals(method.getName())) return args != null && args.length > 0 && proxy == args[0];
+                    return defaultProxyValue(method.getReturnType());
+                });
+        Field providerField = findField(original.getClass(), "soundscapeIntentProvider");
+        Class<?> providerType = providerField.getType();
+        return java.lang.reflect.Proxy.newProxyInstance(
+                providerType.getClassLoader(), new Class<?>[]{providerType}, (proxy, method, args) -> {
+                    if ("get".equals(method.getName())) return silentIntentProvider;
+                    if ("toString".equals(method.getName())) return "SilentSoundscapeIntentProviderFactory";
+                    if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
+                    if ("equals".equals(method.getName())) return args != null && args.length > 0 && proxy == args[0];
+                    return defaultProxyValue(method.getReturnType());
+                });
+    }
+
+    private static Object defaultProxyValue(Class<?> type) {
+        if (!type.isPrimitive() || type == void.class) return null;
+        if (type == boolean.class) return false;
+        if (type == char.class) return '\0';
+        if (type == byte.class) return (byte) 0;
+        if (type == short.class) return (short) 0;
+        if (type == int.class) return 0;
+        if (type == long.class) return 0L;
+        if (type == float.class) return 0f;
+        if (type == double.class) return 0d;
+        return null;
+    }
+
     private static Object cloneStreamingService(Object original, Context context) throws IOException {
         if (original == null || !"io.elevenlabs.data.services.ReadsStreamingService".equals(
                 original.getClass().getName())) {
@@ -289,6 +326,10 @@ public final class OfflineAudioExportBridge {
                 arguments[i] = fieldValue(original, names[i]);
                 if (arguments[i] == null) throw new IOException("Playback dependency is unavailable: " + names[i]);
             }
+            // The WSS flow can open a separate soundscape socket. Return no intent
+            // for this isolated export session so only the captured narration stream
+            // is generated and no ambient/soundscape audio can be emitted.
+            arguments[16] = createSilentSoundscapeIntentProvider(original);
             if (context != null && context.getApplicationContext() != null) {
                 arguments[0] = context.getApplicationContext();
             }
