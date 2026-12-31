@@ -123,6 +123,7 @@ public final class OfflineAudioExportBridge {
     private static final String PREF_UIDT_RUNNING = "uidt_running";
     private static final String PREF_UIDT_HEARTBEAT = "uidt_heartbeat";
     private static final String PREF_UIDT_PROCESS_ID = "uidt_process_id";
+    private static final String PREF_UIDT_GENERATION = "uidt_generation";
     private static final String PREF_UIDT_CANCEL_REQUESTED = "uidt_cancel_requested";
     private static final String UIDT_KEY_REQUEST_PATH = "request_path";
     private static final String UIDT_KEY_WORK_NAME = "work_name";
@@ -764,6 +765,8 @@ public final class OfflineAudioExportBridge {
                     }
                     preferences.edit().putBoolean(PREF_PAUSED, false)
                             .putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
+                            .putInt(PREF_UIDT_GENERATION,
+                                    preferences.getInt(PREF_UIDT_GENERATION, 0) + 1)
                             .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).apply();
                     enqueueExportWork(activity.getApplicationContext(), new File(requestPath), workName, true);
                     activity.runOnUiThread(() -> Toast.makeText(activity,
@@ -984,7 +987,9 @@ public final class OfflineAudioExportBridge {
         JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         if (scheduler == null) throw new IOException("Android JobScheduler is unavailable.");
         SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        int jobId = 10000 + (requestFile.getName().hashCode() & 0x3fffffff);
+        int generation = preferences.getInt(PREF_UIDT_GENERATION, 0);
+        int jobId = 10000 + ((requestFile.getName().hashCode()
+                ^ (generation * 0x9e3779b9)) & 0x3fffffff);
         int previousJobId = preferences.getInt(PREF_UIDT_JOB_ID, -1);
         if (previousJobId == jobId && isUserInitiatedExportActive(context, preferences, jobId)) return;
         PersistableBundle extras = new PersistableBundle();

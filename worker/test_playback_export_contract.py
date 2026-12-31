@@ -53,6 +53,13 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("EXPORT_EXECUTION_LOCK.unlock()", wrapper)
         self.assertIn("retrying from verified checkpoints", wrapper)
 
+    def test_manual_uidt_resume_uses_a_fresh_job_identity(self):
+        self.assertIn("PREF_UIDT_GENERATION", self.bridge)
+        self.assertIn("generation * 0x9e3779b9", self.bridge)
+        resume = method_body(self.bridge, "private static void resumePendingExport(")
+        self.assertIn("PREF_UIDT_GENERATION", resume)
+        self.assertIn("PREF_UIDT_CANCEL_REQUESTED, false", resume)
+
     def test_uidt_task_manager_stop_is_detected_and_notification_has_cancel_action(self):
         bridge_active = method_body(self.bridge, "private static boolean isUserInitiatedExportActive(")
         self.assertIn("PREF_UIDT_PROCESS_ID", bridge_active)
