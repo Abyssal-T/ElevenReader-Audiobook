@@ -232,7 +232,7 @@ public final class OfflineAudioExportBridge {
         new AlertDialog.Builder(activity)
                 .setTitle("Offline audio export")
                 .setItems(new String[] {
-                        "Export / resume chapter archive",
+                        "Create / resume M4B audiobook",
                         "View export progress",
                         "Remove offline download",
                         "Debug / crash log",
@@ -512,8 +512,11 @@ public final class OfflineAudioExportBridge {
                             .putString(PREF_PAUSED_VOICE_ID, voiceIdOf(readMetaForExport))
                             .apply();
                     if (progress.isShowing()) progress.dismiss();
-                    new AlertDialog.Builder(activity).setTitle("Export paused")
-                            .setMessage(failureMessage + "\n\nCompleted chapter checkpoints have been kept. You can retry without exporting completed chapters again.")
+                    new AlertDialog.Builder(activity)
+                            .setTitle(cancelRequested.get() ? "Export cancelled" : "Export paused")
+                            .setMessage(cancelRequested.get()
+                                    ? "Verified chapter checkpoints were kept. Tap the Downloaded action to resume."
+                                    : failureMessage + "\n\nVerified chapter checkpoints were kept. You can retry without exporting completed chapters again.")
                             .setPositiveButton("Retry", (dialog, which) -> beginExport(activity))
                             .setNegativeButton("Later", null).show();
                 });
