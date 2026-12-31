@@ -450,6 +450,40 @@ public final class CrashLogProvider {
         append("=== RECOVERABLE EXCEPTION ===\n" + detail.toString());
     }
 
+    /**
+     * Runtime probe injected at ElevenReader's voice-ID URI helper. It deliberately
+     * records only URI structure and query-key names; credentials and query values
+     * are never written to the persistent log.
+     */
+    public static void inspectStreamingUriArgument(Object value) {
+        if (!(value instanceof Uri)) return;
+        Uri uri = (Uri) value;
+        try {
+            String scheme = uri.getScheme();
+            boolean hierarchical = uri.isHierarchical();
+            String authority = uri.getAuthority();
+            String path = uri.getEncodedPath();
+            StringBuilder detail = new StringBuilder("streaming_uri_probe");
+            detail.append(" scheme=").append(scheme == null ? "<none>" : scheme);
+            detail.append(" hierarchical=").append(hierarchical);
+            detail.append(" authority_present=").append(authority != null && !authority.isEmpty());
+            detail.append(" path_length=").append(path == null ? 0 : path.length());
+            detail.append(" has_query=").append(uri.getEncodedQuery() != null);
+            if (hierarchical) {
+                try {
+                    detail.append(" query_keys=").append(uri.getQueryParameterNames());
+                } catch (Throwable ignored) {
+                    detail.append(" query_keys=<unavailable>");
+                }
+            } else {
+                detail.append(" query_keys=<opaque-uri>");
+            }
+            append(detail.toString());
+        } catch (Throwable failure) {
+            append("streaming_uri_probe_failed type=" + failure.getClass().getSimpleName());
+        }
+    }
+
     private static void append(String value) {
         synchronized (LOCK) {
             try {
