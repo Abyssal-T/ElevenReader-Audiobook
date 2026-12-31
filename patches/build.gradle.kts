@@ -5,6 +5,7 @@ import com.android.tools.r8.OutputMode
 import com.android.tools.r8.utils.ArchiveResourceProvider
 import ru.vyarus.gradle.plugin.animalsniffer.AnimalSniffer
 import org.gradle.api.file.RelativePath
+import org.gradle.jvm.tasks.Jar
 
 plugins {
     // Verify that patch code only uses APIs available on Android.
@@ -71,10 +72,8 @@ animalsniffer {
     sourceSets = emptyList()
 }
 
-sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("generated/resources/ffmpeg"))
-
 tasks {
-    named("processResources") { dependsOn(extractFfmpegNativeLibraries) }
+    named<Jar>("jar") { from(extractFfmpegNativeLibraries) }
 
     val patchesFile = jar.flatMap { it.archiveFile }
 
