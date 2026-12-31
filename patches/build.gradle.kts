@@ -46,14 +46,14 @@ val extractFfmpegNativeLibraries = tasks.register<Copy>("extractFfmpegNativeLibr
     }
     into(layout.buildDirectory.dir("generated/resources/ffmpeg"))
     doLast {
-        val root = destinationDir
-        val libraries = root.walkTopDown()
+        val nativeRoot = destinationDir.resolve("native")
+        val libraries = nativeRoot.walkTopDown()
             .filter { it.isFile && it.extension == "so" }
-            .map { it.relativeTo(root).invariantSeparatorsPath }
+            .map { it.relativeTo(nativeRoot).invariantSeparatorsPath }
             .sorted()
             .toList()
         require(libraries.isNotEmpty()) { "The FFmpegKit AAR contains no Android native libraries." }
-        root.resolve("native/ffmpeg-libs.txt").apply {
+        nativeRoot.resolve("ffmpeg-libs.txt").apply {
             parentFile.mkdirs()
             writeText(libraries.joinToString("\n") + "\n")
         }
