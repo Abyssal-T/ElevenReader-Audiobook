@@ -101,7 +101,7 @@ public final class CrashLogProvider extends ContentProvider {
 
     private static void dumpLogcat(String reason) {
         Thread worker = new Thread(() -> {
-            Process process = null;
+            java.lang.Process process = null;
             try {
                 append("\n=== LOGCAT DUMP: " + reason + " ===");
                 process = new ProcessBuilder("logcat", "-d", "-v", "threadtime", "-t", "4000").redirectErrorStream(true).start();
