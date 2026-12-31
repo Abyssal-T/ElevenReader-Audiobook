@@ -260,15 +260,37 @@ public final class OfflineAudioExportBridge {
             Properties manifest = new Properties();
             try (FileInputStream input = new FileInputStream(manifestFile)) {
                 manifest.load(input);
-                completed = Math.max(0, Integer.parseInt(manifest.getProperty("completedCount", "0")));
-                total = Math.max(0, Integer.parseInt(manifest.getProperty("totalChapters", "0")));
-                for (int i = 0; i < total && i < MAX_CHAPTERS; i++) {
+                String savedReadId = manifest.getProperty("readId", "");
+                String savedVoiceId = manifest.getProperty("voiceId", "");
+                if (!readId.equals(savedReadId) || !voiceId.equals(savedVoiceId)) {
+                    throw new IOException("Checkpoint identity does not match this book and voice.");
+                }
+                int declaredCompleted = Integer.parseInt(manifest.getProperty("completedCount", "0"));
+                total = Integer.parseInt(manifest.getProperty("totalChapters", "0"));
+                if (total < 0 || total > MAX_CHAPTERS || declaredCompleted < 0 || declaredCompleted > total) {
+                    throw new IOException("Checkpoint chapter counts are invalid.");
+                }
+                File canonicalDirectory = bookDirectory.getCanonicalFile();
+                for (int i = 0; i < total; i++) {
                     String entry = manifest.getProperty("completed." + i);
                     if (entry == null) continue;
                     String[] fields = entry.split("\\|", 6);
-                    if (fields.length == 6) {
-                        try { verifiedBytes += Math.max(0L, Long.parseLong(fields[2])); }
-                        catch (NumberFormatException ignored) { }
+                    if (fields.length != 6) continue;
+                    try {
+                        int chapterIndex = Integer.parseInt(fields[0]);
+                        long expectedBytes = Long.parseLong(fields[2]);
+                        String expectedHash = fields[4].toLowerCase(Locale.ROOT);
+                        if (chapterIndex != i || expectedBytes <= 0
+                                || !expectedHash.matches("[0-9a-f]{64}")) continue;
+                        File chapterFile = new File(bookDirectory, fields[1]);
+                        if (!chapterFile.getName().equals(fields[1])
+                                || !chapterFile.getCanonicalFile().toPath().startsWith(canonicalDirectory.toPath())
+                                || !chapterFile.isFile() || chapterFile.length() != expectedBytes
+                                || !expectedHash.equals(sha256(chapterFile))) continue;
+                        completed++;
+                        verifiedBytes += expectedBytes;
+                    } catch (Exception ignored) {
+                        // A damaged or missing chapter is not counted as completed.
                     }
                 }
             } catch (Throwable failure) {
@@ -281,8 +303,9 @@ public final class OfflineAudioExportBridge {
         boolean paused = preferences.getBoolean(PREF_PAUSED, false);
         boolean pending = preferences.getBoolean(PREF_PENDING, false);
         if (total > 0) {
-            message.append("Saved chapters: ").append(completed).append(" / ").append(total)
-                    .append("\nCheckpoint audio: ").append(android.text.format.Formatter.formatFileSize(activity, verifiedBytes));
+            message.append("Verified chapters: ").append(completed).append(" / ").append(total)
+                    .append("\nCheckpoint audio: ").append(android.text.format.Formatter.formatFileSize(activity, verifiedBytes))
+                    .append("\nDamaged or missing checkpoints: ").append(Math.max(0, total - completed));
         } else {
             message.append("No chapter checkpoints have been saved for this book and voice yet.");
         }
