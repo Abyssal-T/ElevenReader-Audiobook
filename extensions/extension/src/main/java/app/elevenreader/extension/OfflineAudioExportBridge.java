@@ -390,14 +390,35 @@ public final class OfflineAudioExportBridge {
                 arguments[0] = context.getApplicationContext();
             }
             Constructor<?> constructor = null;
+            List<String> constructorDiagnostics = new ArrayList<>();
             for (Constructor<?> candidate : original.getClass().getDeclaredConstructors()) {
-                if (candidate.getParameterTypes().length == arguments.length) {
+                Class<?>[] parameterTypes = candidate.getParameterTypes();
+                if (parameterTypes.length != arguments.length) continue;
+                boolean compatible = true;
+                for (int i = 0; i < parameterTypes.length; i++) {
+                    Object argument = arguments[i];
+                    if (argument == null || !parameterTypes[i].isInstance(argument)) {
+                        compatible = false;
+                        break;
+                    }
+                }
+                constructorDiagnostics.add(candidate.toGenericString()
+                        + " compatible=" + compatible);
+                if (compatible) {
+                    if (constructor != null) {
+                        throw new IOException("ElevenReader exposes multiple compatible playback service constructors; refusing an ambiguous clone.");
+                    }
                     constructor = candidate;
-                    break;
                 }
             }
-            if (constructor == null) throw new IOException("Could not find the verified playback service constructor.");
+            if (constructor == null) {
+                CrashLogProvider.recordEvent("playback_service_constructor_mismatch fields="
+                        + Arrays.toString(names) + " candidates=" + constructorDiagnostics);
+                throw new IOException("Could not find a playback service constructor compatible with the captured ElevenReader dependencies.");
+            }
             constructor.setAccessible(true);
+            CrashLogProvider.recordEvent("playback_service_constructor_verified parameters="
+                    + Arrays.toString(constructor.getParameterTypes()));
             return constructor.newInstance(arguments);
         } catch (IOException failure) {
             throw failure;
