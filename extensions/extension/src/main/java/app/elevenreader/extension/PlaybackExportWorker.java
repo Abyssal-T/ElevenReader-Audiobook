@@ -44,12 +44,13 @@ public final class PlaybackExportWorker extends Worker {
         if (path == null || path.trim().isEmpty()) {
             return Result.failure(new Data.Builder().putString("error", "Missing export request path.").build());
         }
-        if (!OfflineAudioExportBridge.ensurePlaybackServiceAvailable(getApplicationContext())) {
-            return Result.retry();
-        }
         AtomicBoolean cancelled = new AtomicBoolean(false);
         cancelSignal = cancelled;
         try {
+            if (isStopped() || cancelled.get()) return Result.failure();
+            if (!OfflineAudioExportBridge.ensurePlaybackServiceAvailable(getApplicationContext())) {
+                return isStopped() || cancelled.get() ? Result.failure() : Result.retry();
+            }
             try {
                 setForegroundAsync(foregroundInfo("Starting playback capture", 0, 0)).get(20, TimeUnit.SECONDS);
             } catch (Throwable notificationFailure) {

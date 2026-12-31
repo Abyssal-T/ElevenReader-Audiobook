@@ -102,6 +102,11 @@ public final class OfflineAudioExportBridge {
     private static final String PREF_LAST_OUTPUT_URI = "last_output_uri";
     private static final String PREF_LAST_OUTPUT_TITLE = "last_output_title";
     private static final String PREF_LAST_OUTPUT_TIME = "last_output_time";
+    private static final String PREF_LAST_OUTPUT_BYTES = "last_output_bytes";
+    private static final String PREF_LAST_COMPLETED_REQUEST_ID = "last_completed_request_id";
+    private static final String PREF_INFLIGHT_REQUEST_ID = "inflight_request_id";
+    private static final String PREF_INFLIGHT_OUTPUT_URI = "inflight_output_uri";
+    private static final String PREF_INFLIGHT_EXPECTED_BYTES = "inflight_expected_bytes";
     private static final class ExportSelection {
         final Set<Integer> chapters;
         final String key;
@@ -867,9 +872,20 @@ public final class OfflineAudioExportBridge {
             throw new IOException("The saved export request is missing.");
         }
         JSONObject request = new JSONObject(readUtf8(requestFile));
+        String requestId = requestIdentity(requestFile);
         String readId = request.getString("readId");
         String voiceId = request.getString("voiceId");
         String title = request.optString("title", "ElevenReader audiobook");
+        Uri recoveredOutput = recoverPublishedOutput(context, requestId);
+        if (recoveredOutput != null) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                    .putString(PREF_LAST_OUTPUT_TITLE, title)
+                    .putLong(PREF_LAST_OUTPUT_TIME, System.currentTimeMillis())
+                    .commit();
+            clearPendingExport(context, requestFile);
+            requestFile.delete();
+            return recoveredOutput;
+        }
         JSONArray chapters = request.getJSONArray("chapters");
         JSONArray selectedValues = request.optJSONArray("selectedChapterIndices");
         Set<Integer> selected = new HashSet<>();
@@ -898,17 +914,25 @@ public final class OfflineAudioExportBridge {
             }
         }, cancelSignal == null ? () -> false : cancelSignal::get);
         if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
-        Uri downloadsUri = copyToDownloads(context, m4b, cancelSignal == null ? new AtomicBoolean(false) : cancelSignal,
+        Uri downloadsUri = copyToDownloads(context, m4b,
+                cancelSignal == null ? new AtomicBoolean(false) : cancelSignal, requestId,
                 (copied, total) -> {
                     if (progressListener != null) progressListener.onCopyProgress(copied, total);
                 });
         if (downloadsUri == null) {
             throw new IOException("M4B assembly completed, but Android could not save it to Downloads. The private checkpoint was kept for retry.");
         }
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        boolean receiptSaved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putString(PREF_LAST_OUTPUT_URI, downloadsUri.toString())
                 .putString(PREF_LAST_OUTPUT_TITLE, title)
-                .putLong(PREF_LAST_OUTPUT_TIME, System.currentTimeMillis()).apply();
+                .putLong(PREF_LAST_OUTPUT_TIME, System.currentTimeMillis())
+                .putLong(PREF_LAST_OUTPUT_BYTES, m4b.length())
+                .putString(PREF_LAST_COMPLETED_REQUEST_ID, requestId)
+                .remove(PREF_INFLIGHT_REQUEST_ID)
+                .remove(PREF_INFLIGHT_OUTPUT_URI)
+                .remove(PREF_INFLIGHT_EXPECTED_BYTES)
+                .commit();
+        if (!receiptSaved) throw new IOException("The M4B was published, but its completion receipt could not be saved. Retry to recover the published file without generating it again.");
         cleanupPrivateWorkspace(chapterDirectory, m4b);
         clearPendingExport(context, requestFile);
         requestFile.delete();
@@ -2096,7 +2120,7 @@ public final class OfflineAudioExportBridge {
     }
 
     private static Uri copyToDownloads(Context context, File source, AtomicBoolean cancelSignal,
-                                        CopyProgressListener progressListener) throws IOException {
+                                        String requestId, CopyProgressListener progressListener) throws IOException {
         if (Build.VERSION.SDK_INT < 29) return null;
         if (source == null || !source.isFile() || source.length() <= 0L) {
             throw new IOException("The assembled M4B is missing or empty.");
@@ -2109,6 +2133,15 @@ public final class OfflineAudioExportBridge {
         values.put(MediaStore.Downloads.IS_PENDING, 1);
         Uri uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
         if (uri == null) throw new IOException("Could not create the Downloads export.");
+        boolean inflightSaved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putString(PREF_INFLIGHT_REQUEST_ID, requestId)
+                .putString(PREF_INFLIGHT_OUTPUT_URI, uri.toString())
+                .putLong(PREF_INFLIGHT_EXPECTED_BYTES, expectedBytes)
+                .commit();
+        if (!inflightSaved) {
+            context.getContentResolver().delete(uri, null, null);
+            throw new IOException("Could not checkpoint the Downloads publication for safe recovery.");
+        }
         try (FileInputStream input = new FileInputStream(source);
              java.io.OutputStream output = context.getContentResolver().openOutputStream(uri, "w")) {
             if (output == null) throw new IOException("Could not open the Downloads export.");
@@ -2125,6 +2158,7 @@ public final class OfflineAudioExportBridge {
             output.flush();
         } catch (Throwable failure) {
             context.getContentResolver().delete(uri, null, null);
+            clearInflightPublication(context, requestId);
             if (failure instanceof IOException) throw (IOException) failure;
             throw new IOException("Could not copy the export to Downloads.", failure);
         }
@@ -2145,9 +2179,73 @@ public final class OfflineAudioExportBridge {
             return uri;
         } catch (Throwable failure) {
             context.getContentResolver().delete(uri, null, null);
+            clearInflightPublication(context, requestId);
             if (failure instanceof IOException) throw (IOException) failure;
             throw new IOException("Could not verify the M4B copy in Downloads.", failure);
         }
+    }
+
+    /** Recover a complete MediaStore write if Android killed the worker mid-publication. */
+    private static String requestIdentity(File requestFile) throws IOException {
+        return sha256((requestFile.getCanonicalPath() + "|" + sha256(requestFile))
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private static Uri recoverPublishedOutput(Context context, String requestId) {
+        SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String completedId = preferences.getString(PREF_LAST_COMPLETED_REQUEST_ID, null);
+        String lastUri = preferences.getString(PREF_LAST_OUTPUT_URI, null);
+        long lastBytes = preferences.getLong(PREF_LAST_OUTPUT_BYTES, -1L);
+        if (requestId.equals(completedId) && lastUri != null
+                && hasExpectedMediaStoreSize(context, Uri.parse(lastUri), lastBytes)) {
+            return Uri.parse(lastUri);
+        }
+        if (!requestId.equals(preferences.getString(PREF_INFLIGHT_REQUEST_ID, null))) return null;
+        String pendingUri = preferences.getString(PREF_INFLIGHT_OUTPUT_URI, null);
+        long expectedBytes = preferences.getLong(PREF_INFLIGHT_EXPECTED_BYTES, -1L);
+        if (pendingUri == null || expectedBytes <= 0L) {
+            clearInflightPublication(context, requestId);
+            return null;
+        }
+        Uri uri = Uri.parse(pendingUri);
+        if (!hasExpectedMediaStoreSize(context, uri, expectedBytes)) {
+            context.getContentResolver().delete(uri, null, null);
+            clearInflightPublication(context, requestId);
+            return null;
+        }
+        ContentValues ready = new ContentValues();
+        ready.put(MediaStore.Downloads.IS_PENDING, 0);
+        context.getContentResolver().update(uri, ready, null, null);
+        boolean saved = preferences.edit()
+                .putString(PREF_LAST_OUTPUT_URI, uri.toString())
+                .putLong(PREF_LAST_OUTPUT_BYTES, expectedBytes)
+                .putString(PREF_LAST_COMPLETED_REQUEST_ID, requestId)
+                .putLong(PREF_LAST_OUTPUT_TIME, System.currentTimeMillis())
+                .remove(PREF_INFLIGHT_REQUEST_ID)
+                .remove(PREF_INFLIGHT_OUTPUT_URI)
+                .remove(PREF_INFLIGHT_EXPECTED_BYTES)
+                .commit();
+        return saved ? uri : null;
+    }
+
+    private static boolean hasExpectedMediaStoreSize(Context context, Uri uri, long expectedBytes) {
+        if (uri == null || expectedBytes <= 0L) return false;
+        try (android.os.ParcelFileDescriptor descriptor =
+                     context.getContentResolver().openFileDescriptor(uri, "r")) {
+            return descriptor != null && descriptor.getStatSize() == expectedBytes;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void clearInflightPublication(Context context, String requestId) {
+        if (context == null || requestId == null) return;
+        SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (!requestId.equals(preferences.getString(PREF_INFLIGHT_REQUEST_ID, null))) return;
+        preferences.edit().remove(PREF_INFLIGHT_REQUEST_ID)
+                .remove(PREF_INFLIGHT_OUTPUT_URI)
+                .remove(PREF_INFLIGHT_EXPECTED_BYTES)
+                .commit();
     }
 
     private static List<ChunkFile> listChunks(File cache) throws IOException {

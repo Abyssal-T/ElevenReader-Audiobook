@@ -87,6 +87,17 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("ensurePlaybackServiceAvailable", self.worker)
         self.assertIn("postCompletionNotification", self.worker)
         self.assertIn("Result.retry()", self.worker)
+        self.assertLess(self.worker.index("cancelSignal = cancelled"),
+                        self.worker.index("ensurePlaybackServiceAvailable"))
+
+    def test_download_publication_recovers_without_regenerating(self):
+        run = method_body(self.bridge, "public static Uri runExportRequest(")
+        copy = method_body(self.bridge, "private static Uri copyToDownloads(")
+        self.assertIn("requestIdentity", run)
+        self.assertIn("recoverPublishedOutput", run)
+        self.assertIn("PREF_LAST_COMPLETED_REQUEST_ID", run)
+        self.assertIn("PREF_INFLIGHT_OUTPUT_URI", copy)
+        self.assertIn("PREF_INFLIGHT_EXPECTED_BYTES", copy)
 
     def test_m4b_and_download_publication_are_verified(self):
         copy = method_body(self.bridge, "private static Uri copyToDownloads(")
