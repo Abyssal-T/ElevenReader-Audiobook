@@ -120,6 +120,7 @@ public final class OfflineAudioExportBridge {
     private static final String PREF_UIDT_STAGE = "uidt_stage";
     private static final String PREF_UIDT_ERROR = "uidt_error";
     private static final String PREF_UIDT_RUNNING = "uidt_running";
+    private static final String PREF_UIDT_HEARTBEAT = "uidt_heartbeat";
     private static final String PREF_UIDT_CANCEL_REQUESTED = "uidt_cancel_requested";
     private static final String UIDT_KEY_REQUEST_PATH = "request_path";
     private static final String UIDT_KEY_WORK_NAME = "work_name";
@@ -751,9 +752,10 @@ public final class OfflineAudioExportBridge {
         new Thread(() -> {
             try {
                 if (Build.VERSION.SDK_INT >= 34) {
-                    if (preferences.getBoolean(PREF_UIDT_RUNNING, false)) {
+                    int uidtJobId = preferences.getInt(PREF_UIDT_JOB_ID, -1);
+                    if (isUserInitiatedExportActive(activity.getApplicationContext(), preferences, uidtJobId)) {
                         activity.runOnUiThread(() -> Toast.makeText(activity,
-                                "The audiobook export is already running.", Toast.LENGTH_SHORT).show());
+                                "The audiobook export is already queued or running.", Toast.LENGTH_SHORT).show());
                         return;
                     }
                     preferences.edit().putBoolean(PREF_PAUSED, false)
@@ -919,6 +921,19 @@ public final class OfflineAudioExportBridge {
         return "elevenreader-m4b-export";
     }
 
+    private static boolean isUserInitiatedExportActive(Context context,
+                                                               SharedPreferences preferences,
+                                                               int jobId) {
+        if (context == null || preferences == null || jobId < 0) return false;
+        try {
+            JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (scheduler != null && scheduler.getPendingJob(jobId) != null) return true;
+        } catch (Throwable ignored) {}
+        if (!preferences.getBoolean(PREF_UIDT_RUNNING, false)) return false;
+        long heartbeat = preferences.getLong(PREF_UIDT_HEARTBEAT, 0L);
+        return heartbeat > 0L && System.currentTimeMillis() - heartbeat <= 60_000L;
+    }
+
     /**
      * Android 14+ user-initiated data-transfer jobs avoid the long-running JobScheduler
      * quotas that can interrupt WorkManager foreground workers on Android 16+.
@@ -933,12 +948,7 @@ public final class OfflineAudioExportBridge {
         SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         int jobId = 10000 + (requestFile.getName().hashCode() & 0x3fffffff);
         int previousJobId = preferences.getInt(PREF_UIDT_JOB_ID, -1);
-        boolean alreadyRunning = preferences.getBoolean(PREF_UIDT_RUNNING, false);
-        if (alreadyRunning && previousJobId == jobId) return;
-        if (!replace && previousJobId == jobId) {
-            JobInfo pending = scheduler.getPendingJob(jobId);
-            if (pending != null || alreadyRunning) return;
-        }
+        if (previousJobId == jobId && isUserInitiatedExportActive(context, preferences, jobId)) return;
         PersistableBundle extras = new PersistableBundle();
         extras.putString(UIDT_KEY_REQUEST_PATH, requestFile.getAbsolutePath());
         extras.putString(UIDT_KEY_WORK_NAME, workName);
@@ -946,6 +956,7 @@ public final class OfflineAudioExportBridge {
                 .putInt(PREF_UIDT_JOB_ID, jobId)
                 .putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
                 .putBoolean(PREF_UIDT_RUNNING, false)
+                .putLong(PREF_UIDT_HEARTBEAT, 0L)
                 .putString(PREF_UIDT_STATE, "ENQUEUED")
                 .putString(PREF_UIDT_STAGE, "Waiting for network")
                 .remove(PREF_UIDT_ERROR)
@@ -969,6 +980,7 @@ public final class OfflineAudioExportBridge {
         int jobId = preferences.getInt(PREF_UIDT_JOB_ID, -1);
         preferences.edit().putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
                 .putBoolean(PREF_UIDT_RUNNING, false)
+                .putLong(PREF_UIDT_HEARTBEAT, 0L)
                 .putString(PREF_UIDT_STATE, "PAUSED")
                 .putString(PREF_UIDT_STAGE, "Export paused; verified chapters are kept.")
                 .commit();
@@ -1453,7 +1465,16 @@ public final class OfflineAudioExportBridge {
                     workerState = savedPreferences.getString(PREF_UIDT_STATE, "ENQUEUED");
                     workerStage = savedPreferences.getString(PREF_UIDT_STAGE, "");
                     workerError = savedPreferences.getString(PREF_UIDT_ERROR, "");
-                    if (savedPreferences.getBoolean(PREF_UIDT_RUNNING, false)) workerState = "RUNNING";
+                    long heartbeat = savedPreferences.getLong(PREF_UIDT_HEARTBEAT, 0L);
+                    boolean freshHeartbeat = savedPreferences.getBoolean(PREF_UIDT_RUNNING, false)
+                            && heartbeat > 0L && System.currentTimeMillis() - heartbeat <= 60_000L;
+                    boolean active = isUserInitiatedExportActive(activity.getApplicationContext(),
+                            savedPreferences, savedPreferences.getInt(PREF_UIDT_JOB_ID, -1));
+                    if (freshHeartbeat) workerState = "RUNNING";
+                    else if (active) workerState = "ENQUEUED";
+                    else if ("RUNNING".equals(workerState) || "ENQUEUED".equals(workerState)) {
+                        workerState = "INTERRUPTED";
+                    }
                 } else if (savedWorkName != null) {
                     try {
                         List<WorkInfo> infos = getWorkManager(activity.getApplicationContext())

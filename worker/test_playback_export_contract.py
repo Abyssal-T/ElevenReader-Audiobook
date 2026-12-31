@@ -50,7 +50,8 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         service_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
         service = service_path.read_text(encoding="utf-8")
         stopped = method_body(service, "public boolean onStopJob(")
-        self.assertIn("boolean reschedule = !replacedByNewRequest && !appCancelled && !userStopped", stopped)
+        self.assertIn("if (replacedByNewRequest)", stopped)
+        self.assertIn("boolean reschedule = !appCancelled && !userStopped", stopped)
         execute = method_body(service, "private void execute(")
         self.assertLess(execute.index("if (active.stopped.get())"),
                         execute.index("else if (active.cancelled.get()"))
@@ -70,6 +71,11 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("jobFinished(parameters, retry)", service)
         self.assertIn("return reschedule;", service)
         self.assertIn("runExportRequest(", service)
+        self.assertIn("PREF_UIDT_HEARTBEAT", service)
+        self.assertIn("scheduleAtFixedRate", service)
+        self.assertIn("mainHandler.post", service)
+        self.assertIn("isUserInitiatedExportActive", self.bridge)
+        self.assertIn("getPendingJob(jobId)", self.bridge)
 
     def test_worker_requires_foreground_execution_and_isolates_completion_notification(self):
         body = method_body(self.worker, "public Result doWork()")

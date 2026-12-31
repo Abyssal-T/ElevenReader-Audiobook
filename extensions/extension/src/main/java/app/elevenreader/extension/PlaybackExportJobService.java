@@ -11,6 +11,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PersistableBundle;
 
 import org.json.JSONObject;
@@ -20,6 +22,9 @@ import java.io.IOException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -36,18 +41,27 @@ public final class PlaybackExportJobService extends JobService {
     private static final String PREF_STAGE = "uidt_stage";
     private static final String PREF_ERROR = "uidt_error";
     private static final String PREF_RUNNING = "uidt_running";
+    private static final String PREF_HEARTBEAT = "uidt_heartbeat";
     private static final String PREF_CANCEL_REQUESTED = "uidt_cancel_requested";
     private static final String KEY_REQUEST_PATH = "request_path";
     private static final int NOTIFICATION_ID = 0xE117;
     private static final int COMPLETION_NOTIFICATION_ID = 0xE118;
     private static final String CHANNEL_ID = "elevenreader_uidt_export";
     private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool();
+    private static final ScheduledExecutorService HEARTBEAT_EXECUTOR =
+            Executors.newSingleThreadScheduledExecutor(task -> {
+                Thread thread = new Thread(task, "ElevenReader-UIDT-Heartbeat");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ConcurrentHashMap<Integer, ActiveJob> activeJobs = new ConcurrentHashMap<>();
 
     private static final class ActiveJob {
         final JobParameters parameters;
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AtomicBoolean stopped = new AtomicBoolean(false);
+        volatile ScheduledFuture<?> heartbeat;
         ActiveJob(JobParameters parameters) { this.parameters = parameters; }
     }
 
@@ -57,17 +71,37 @@ public final class PlaybackExportJobService extends JobService {
         String requestPath = extras == null ? null : extras.getString(KEY_REQUEST_PATH);
         SharedPreferences preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         int currentJobId = preferences.getInt(PREF_JOB_ID, -1);
-        if (parameters.getJobId() != currentJobId || requestPath == null
-                || requestPath.trim().isEmpty() || !new File(requestPath).isFile()) {
-            CrashLogProvider.recordEvent("uidt_export_job_rejected_missing_or_stale_request");
+        if (parameters.getJobId() != currentJobId) {
+            CrashLogProvider.recordEvent("uidt_export_job_rejected_stale_job_id");
+            return false;
+        }
+        if (preferences.getBoolean(PREF_CANCEL_REQUESTED, false)) {
+            preferences.edit().putBoolean(PREF_RUNNING, false)
+                    .putLong(PREF_HEARTBEAT, 0L)
+                    .putString(PREF_STATE, "PAUSED")
+                    .putString(PREF_STAGE, "Export paused; verified chapters are kept.").commit();
+            return false;
+        }
+        if (requestPath == null || requestPath.trim().isEmpty() || !new File(requestPath).isFile()) {
+            preferences.edit().putBoolean(PREF_RUNNING, false)
+                    .putLong(PREF_HEARTBEAT, 0L)
+                    .putString(PREF_STATE, "FAILED")
+                    .putString(PREF_ERROR, "The saved export request is missing.").commit();
+            CrashLogProvider.recordEvent("uidt_export_job_rejected_missing_request");
             return false;
         }
         ActiveJob active = new ActiveJob(parameters);
         activeJobs.put(parameters.getJobId(), active);
         preferences.edit().putBoolean(PREF_RUNNING, true)
+                .putLong(PREF_HEARTBEAT, System.currentTimeMillis())
                 .putString(PREF_STATE, "RUNNING")
                 .putString(PREF_STAGE, "Starting playback capture")
                 .remove(PREF_ERROR).commit();
+        active.heartbeat = HEARTBEAT_EXECUTOR.scheduleAtFixedRate(() -> {
+            if (!active.stopped.get()) {
+                preferences.edit().putLong(PREF_HEARTBEAT, System.currentTimeMillis()).apply();
+            }
+        }, 15L, 15L, TimeUnit.SECONDS);
         try {
             ensureChannel();
             setJobNotification(parameters, notification("Creating M4B audiobook",
@@ -147,9 +181,11 @@ public final class PlaybackExportJobService extends JobService {
                 CrashLogProvider.recordException("User-initiated audiobook export failed", failure);
             }
         } finally {
-            activeJobs.remove(jobId);
+            activeJobs.remove(jobId, active);
+            stopHeartbeat(active);
             if (!active.stopped.get()) {
                 preferences.edit().putBoolean(PREF_RUNNING, false)
+                        .putLong(PREF_HEARTBEAT, 0L)
                         .putString(PREF_STATE, terminalState)
                         .putString(PREF_STAGE, terminalStage).commit();
                 jobFinished(parameters, retry);
@@ -165,16 +201,26 @@ public final class PlaybackExportJobService extends JobService {
             active.stopped.set(true);
             active.cancelled.set(true);
         }
+        if (active != null) stopHeartbeat(active);
         SharedPreferences preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         boolean replacedByNewRequest = preferences.getInt(PREF_JOB_ID, -1) != jobId;
+        if (replacedByNewRequest) {
+            CrashLogProvider.recordEvent("uidt_export_job_stopped_replaced id=" + jobId);
+            return false;
+        }
         boolean appCancelled = preferences.getBoolean(PREF_CANCEL_REQUESTED, false);
         boolean userStopped = Build.VERSION.SDK_INT >= 31 && Api31.stopReasonIsUser(parameters);
-        boolean reschedule = !replacedByNewRequest && !appCancelled && !userStopped;
-        preferences.edit().putBoolean(PREF_RUNNING, false)
+        boolean reschedule = !appCancelled && !userStopped;
+        SharedPreferences.Editor stoppedState = preferences.edit()
+                .putBoolean(PREF_RUNNING, false)
+                .putLong(PREF_HEARTBEAT, 0L)
                 .putString(PREF_STATE, reschedule ? "RETRYING" : "PAUSED")
                 .putString(PREF_STAGE, reschedule
                         ? "System interrupted export; resuming from verified chapters."
-                        : "Export paused; verified chapters are kept.").commit();
+                        : "Export paused; verified chapters are kept.");
+        if (reschedule) stoppedState.putBoolean(PREF_CANCEL_REQUESTED, false);
+        else stoppedState.putBoolean(PREF_CANCEL_REQUESTED, true);
+        stoppedState.commit();
         if (!reschedule) OfflineAudioExportBridge.markExportPaused(getApplicationContext(), null, null);
         CrashLogProvider.recordEvent("uidt_export_job_stopped id=" + jobId
                 + " reschedule=" + reschedule + " userStopped=" + userStopped);
@@ -184,14 +230,25 @@ public final class PlaybackExportJobService extends JobService {
     private void updateStage(ActiveJob active, String stage, int progress, int total) {
         if (active.cancelled.get() || active.stopped.get()) return;
         SharedPreferences preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        preferences.edit().putString(PREF_STAGE, stage).putString(PREF_STATE, "RUNNING").commit();
-        try {
-            setJobNotification(active.parameters, notification("Creating M4B audiobook",
-                    stage, progress, total), false);
-        } catch (Throwable failure) {
-            CrashLogProvider.recordEvent("uidt_export_notification_update_failed="
-                    + failure.getClass().getSimpleName());
-        }
+        preferences.edit().putString(PREF_STAGE, stage).putString(PREF_STATE, "RUNNING")
+                .putLong(PREF_HEARTBEAT, System.currentTimeMillis()).apply();
+        mainHandler.post(() -> {
+            if (active.cancelled.get() || active.stopped.get()) return;
+            try {
+                setJobNotification(active.parameters, notification("Creating M4B audiobook",
+                        stage, progress, total), false);
+            } catch (Throwable failure) {
+                CrashLogProvider.recordEvent("uidt_export_notification_update_failed="
+                        + failure.getClass().getSimpleName());
+            }
+        });
+    }
+
+    private static void stopHeartbeat(ActiveJob active) {
+        if (active == null) return;
+        ScheduledFuture<?> heartbeat = active.heartbeat;
+        active.heartbeat = null;
+        if (heartbeat != null) heartbeat.cancel(false);
     }
 
     private void ensureChannel() {
@@ -280,6 +337,7 @@ public final class PlaybackExportJobService extends JobService {
         for (ActiveJob active : activeJobs.values()) {
             active.cancelled.set(true);
             active.stopped.set(true);
+            stopHeartbeat(active);
         }
         activeJobs.clear();
         super.onDestroy();
