@@ -213,14 +213,87 @@ public final class OfflineAudioExportBridge {
         if (activity.isFinishing()) return;
         new AlertDialog.Builder(activity)
                 .setTitle("Offline audio export")
-                .setMessage("Export the downloaded chapter audio, or remove the offline copy.")
-                .setPositiveButton("Export chapter archive", (dialog, which) -> beginExport(activity))
-                .setNeutralButton("Remove download", (dialog, which) -> {
-                    clearPendingExport(activity);
-                    invokeOriginalCallback(callback, removeAction);
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                .setItems(new String[] {
+                        "Export / resume chapter archive",
+                        "View export progress",
+                        "Remove offline download",
+                        "Cancel"
+                }, (dialog, which) -> {
+                    if (which == 0) {
+                        beginExport(activity);
+                    } else if (which == 1) {
+                        showExportStatus(activity);
+                    } else if (which == 2) {
+                        new AlertDialog.Builder(activity)
+                                .setTitle("Remove offline download?")
+                                .setMessage("This removes ElevenReader's offline copy. Any completed export checkpoints are kept.")
+                                .setPositiveButton("Remove", (confirm, selected) -> {
+                                    clearPendingExport(activity);
+                                    invokeOriginalCallback(callback, removeAction);
+                                })
+                                .setNegativeButton("Cancel", null)
+                                .show();
+                    }
+                }).show();
+    }
+
+    /** Shows durable chapter checkpoints without starting or modifying an export. */
+    private static void showExportStatus(Activity activity) {
+        Object readMeta = currentReadMeta;
+        if (readMeta == null) return;
+        String readId = readIdOf(readMeta);
+        String voiceId = voiceIdOf(readMeta);
+        if (readId == null || voiceId == null) {
+            new AlertDialog.Builder(activity).setTitle("Export progress")
+                    .setMessage("Book or voice identity is not available yet.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        File outputRoot = new File(activity.getFilesDir(), "elevenreader-exports");
+        File bookDirectory = new File(outputRoot, safeBookName(readId) + "-" + safeBookName(voiceId));
+        File manifestFile = new File(bookDirectory, "export-manifest.properties");
+        StringBuilder message = new StringBuilder();
+        int completed = 0;
+        int total = 0;
+        long verifiedBytes = 0L;
+        if (manifestFile.isFile()) {
+            Properties manifest = new Properties();
+            try (FileInputStream input = new FileInputStream(manifestFile)) {
+                manifest.load(input);
+                completed = Math.max(0, Integer.parseInt(manifest.getProperty("completedCount", "0")));
+                total = Math.max(0, Integer.parseInt(manifest.getProperty("totalChapters", "0")));
+                for (int i = 0; i < total && i < MAX_CHAPTERS; i++) {
+                    String entry = manifest.getProperty("completed." + i);
+                    if (entry == null) continue;
+                    String[] fields = entry.split("\\|", 6);
+                    if (fields.length == 6) {
+                        try { verifiedBytes += Math.max(0L, Long.parseLong(fields[2])); }
+                        catch (NumberFormatException ignored) { }
+                    }
+                }
+            } catch (Throwable failure) {
+                message.append("The saved checkpoint could not be read. A retry will validate it before reuse.\n\n");
+                completed = 0;
+                total = 0;
+            }
+        }
+        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean paused = preferences.getBoolean(PREF_PAUSED, false);
+        boolean pending = preferences.getBoolean(PREF_PENDING, false);
+        if (total > 0) {
+            message.append("Saved chapters: ").append(completed).append(" / ").append(total)
+                    .append("\nCheckpoint audio: ").append(android.text.format.Formatter.formatFileSize(activity, verifiedBytes));
+        } else {
+            message.append("No chapter checkpoints have been saved for this book and voice yet.");
+        }
+        message.append("\n\nOffline download: ").append(isOfflineReady(readMeta) ? "Ready" : "Not ready");
+        message.append("\nExport request: ").append(paused ? "Paused — waiting for your retry"
+                : pending ? "Pending" : "None");
+        message.append("\n\nCompleted chapter files are rechecked with SHA-256 before they are reused.");
+        new AlertDialog.Builder(activity).setTitle("Export progress")
+                .setMessage(message.toString())
+                .setPositiveButton("Export / resume", (dialog, which) -> beginExport(activity))
+                .setNegativeButton("Close", null).show();
     }
 
     private static void beginExport(Activity activity) {
