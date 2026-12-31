@@ -80,6 +80,7 @@ public final class OfflineAudioExportBridge {
 
     private static final int MAX_CHAPTERS = 100000;
     private static final int COPY_BUFFER = 1024 * 1024;
+    private static final long MAX_CAPTURE_SESSION_CHARS = 40_000L;
     private static volatile Object currentReadMeta;
     private static volatile Object streamingServiceRef;
     private static final Map<String, CaptureState> ACTIVE_STREAM_CAPTURES =
@@ -411,120 +412,135 @@ public final class OfflineAudioExportBridge {
         if (!chunkDirectory.mkdirs()) throw new IOException("Could not create playback range capture directory.");
         ChapterRow first = chapters.get(0);
         ChapterRow last = chapters.get(chapters.size() - 1);
-        long startPosition = first.start;
-        long endPosition = last.end;
-        String tag = "m4b-export-" + UUID.randomUUID().toString();
-        CaptureState state = new CaptureState(chunkDirectory, startPosition, endPosition);
-        Object session = null;
-        ACTIVE_STREAM_CAPTURES.put(tag, state);
-        try {
-            setFieldValue(service, "tag", tag);
-            try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, true); }
-            catch (Throwable ignored) {}
-            Method open = service.getClass().getMethod("open", String.class, long.class, String.class);
-            session = open.invoke(service, readId, startPosition, voiceId);
-            if (session == null) throw new IOException("ElevenReader did not open a playback stream.");
-            try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, true); }
-            catch (Throwable ignored) {}
-            Object sessionTag = fieldValue(session, "tag");
-            if (!tag.equals(String.valueOf(sessionTag))) {
-                throw new IOException("The isolated playback stream did not retain its capture identity.");
-            }
-            Method hasMoreBytes = session.getClass().getMethod("hasMoreBytes");
-            Method hasEnded = session.getClass().getMethod("hasEnded");
-            Method getNextChunk = session.getClass().getMethod("getNextChunk");
-            Method getError = session.getClass().getMethod("getError");
-            int chapterCursor = 0;
-            long lastReportedPosition = Long.MIN_VALUE;
-            long lastReportAt = 0L;
-            long started = System.currentTimeMillis();
-            if (progressListener != null) progressListener.onRangeStarted(endPosition - startPosition);
-            while (chapterCursor < chapters.size()) {
-                if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
-                Object streamError = getError.invoke(session);
-                if (streamError instanceof Throwable) {
-                    throw new IOException("ElevenReader playback stream failed.", (Throwable) streamError);
-                }
-                // Drain every available player-buffer chunk even when the capture hook
-                // has already crossed a chapter boundary. This keeps the session's
-                // in-memory MP3 buffer bounded for very long books.
-                boolean hasBytes = Boolean.TRUE.equals(hasMoreBytes.invoke(session));
-                if (hasBytes) getNextChunk.invoke(session);
+        final long rangeStart = first.start;
+        final long rangeEnd = last.end;
+        final long rangeLength = rangeEnd - rangeStart;
+        long sessionStart = rangeStart;
+        int chapterCursor = 0;
+        long lastReportedPosition = Long.MIN_VALUE;
+        long lastReportAt = 0L;
+        if (progressListener != null) progressListener.onRangeStarted(rangeLength);
 
-                Throwable captureFailure;
-                long capturedUntil;
-                synchronized (state) {
-                    captureFailure = state.failure;
-                    capturedUntil = state.nextPosition;
-                }
-                if (captureFailure != null) {
-                    throw new IOException("A playback audio chunk could not be saved.", captureFailure);
-                }
-                ChapterRow currentChapter = chapters.get(chapterCursor);
-                if (capturedUntil >= currentChapter.end) {
-                    List<ChunkFile> chunks = listChunks(chunkDirectory);
-                    ChapterResult result = exportChapter(bookDirectory, currentChapter, chunks, cancelSignal);
-                    writeChapterSidecar(bookDirectory, result);
-                    completed.put(currentChapter.index, result);
-                    if (completed.size() % 50 == 0 || completed.size() == totalChapters) {
-                        writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
-                                publicationDate, description, readId, voiceId, totalChapters, completed);
-                    }
-                    if (progressListener != null) progressListener.onProgress(completed.size(), totalChapters);
-                    chapterCursor++;
-                    if (chapterCursor < chapters.size()) {
-                        pruneChunksBefore(chunkDirectory, chapters.get(chapterCursor).start);
-                    }
-                    continue;
-                }
-
-                if (!hasBytes && Boolean.TRUE.equals(hasEnded.invoke(session))) {
-                    throw new IOException("Playback stream ended before chapter "
-                            + (currentChapter.index + 1) + " was complete.");
-                }
-                if (!hasBytes) {
-                    if (System.currentTimeMillis() - started > 6L * 60L * 60L * 1000L) {
-                        throw new IOException("Playback generation timed out.");
-                    }
-                    try {
-                        Thread.sleep(20L);
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                        throw new IOException("Playback generation was interrupted.", interrupted);
-                    }
-                }
-                if (progressListener != null) {
-                    synchronized (state) { capturedUntil = state.nextPosition; }
-                    long now = System.currentTimeMillis();
-                    if (capturedUntil != lastReportedPosition && now - lastReportAt >= 350L) {
-                        progressListener.onRangeProgress(
-                                Math.max(0L, Math.min(endPosition - startPosition, capturedUntil - startPosition)),
-                                endPosition - startPosition);
-                        lastReportedPosition = capturedUntil;
-                        lastReportAt = now;
-                    }
-                }
-            }
-            if (progressListener != null) {
-                progressListener.onRangeProgress(endPosition - startPosition, endPosition - startPosition);
-            }
-            deleteDirectoryTree(chunkDirectory);
-        } catch (IOException failure) {
-            throw failure;
-        } catch (Throwable failure) {
-            Throwable cause = failure instanceof java.lang.reflect.InvocationTargetException
-                    && ((java.lang.reflect.InvocationTargetException) failure).getCause() != null
-                    ? ((java.lang.reflect.InvocationTargetException) failure).getCause() : failure;
-            throw new IOException("Could not generate selected chapters through ElevenReader's normal playback stream.", cause);
-        } finally {
-            ACTIVE_STREAM_CAPTURES.remove(tag);
-            try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, false); }
-            catch (Throwable ignored) {}
-            if (session != null) {
-                try { session.getClass().getMethod("close").invoke(session); }
+        // Long books use bounded normal-playback WSS sessions. A chapter may
+        // span multiple windows; it is assembled only after all its characters
+        // have verified audio coverage.
+        while (sessionStart < rangeEnd) {
+            if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
+            long sessionEnd = Math.min(rangeEnd, sessionStart + MAX_CAPTURE_SESSION_CHARS);
+            String tag = "m4b-export-" + UUID.randomUUID().toString();
+            CaptureState state = new CaptureState(chunkDirectory, sessionStart, sessionEnd);
+            Object session = null;
+            ACTIVE_STREAM_CAPTURES.put(tag, state);
+            long sessionStartedAt = System.currentTimeMillis();
+            long capturedUntil = sessionStart;
+            try {
+                setFieldValue(service, "tag", tag);
+                try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, true); }
                 catch (Throwable ignored) {}
+                Method open = service.getClass().getMethod("open", String.class, long.class, String.class);
+                session = open.invoke(service, readId, sessionStart, voiceId);
+                if (session == null) throw new IOException("ElevenReader did not open a playback stream.");
+                try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, true); }
+                catch (Throwable ignored) {}
+                Object sessionTag = fieldValue(session, "tag");
+                if (!tag.equals(String.valueOf(sessionTag))) {
+                    throw new IOException("The isolated playback stream did not retain its capture identity.");
+                }
+                Method hasMoreBytes = session.getClass().getMethod("hasMoreBytes");
+                Method hasEnded = session.getClass().getMethod("hasEnded");
+                Method getNextChunk = session.getClass().getMethod("getNextChunk");
+                Method getError = session.getClass().getMethod("getError");
+                while (true) {
+                    if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
+                    Object streamError = getError.invoke(session);
+                    if (streamError instanceof Throwable) {
+                        throw new IOException("ElevenReader playback stream failed.", (Throwable) streamError);
+                    }
+                    boolean hasBytes = Boolean.TRUE.equals(hasMoreBytes.invoke(session));
+                    if (hasBytes) getNextChunk.invoke(session);
+                    Throwable captureFailure;
+                    synchronized (state) {
+                        captureFailure = state.failure;
+                        capturedUntil = state.nextPosition;
+                    }
+                    if (captureFailure != null) {
+                        throw new IOException("A playback audio chunk could not be saved.", captureFailure);
+                    }
+                    if (capturedUntil >= sessionEnd) break;
+                    if (!hasBytes && Boolean.TRUE.equals(hasEnded.invoke(session))) {
+                        throw new IOException("Playback stream ended before the requested character range was complete.");
+                    }
+                    if (!hasBytes) {
+                        if (System.currentTimeMillis() - sessionStartedAt > 6L * 60L * 60L * 1000L) {
+                            throw new IOException("Playback generation timed out while capturing a character window.");
+                        }
+                        try { Thread.sleep(20L); }
+                        catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new IOException("Playback generation was interrupted.", interrupted);
+                        }
+                    }
+                    if (progressListener != null) {
+                        long now = System.currentTimeMillis();
+                        if (capturedUntil != lastReportedPosition && now - lastReportAt >= 350L) {
+                            progressListener.onRangeProgress(
+                                    Math.max(0L, Math.min(rangeLength, capturedUntil - rangeStart)), rangeLength);
+                            lastReportedPosition = capturedUntil;
+                            lastReportAt = now;
+                        }
+                    }
+                }
+                synchronized (state) { capturedUntil = state.nextPosition; }
+                if (capturedUntil <= sessionStart) {
+                    throw new IOException("Playback session produced no character-aligned audio.");
+                }
+                CrashLogProvider.recordEvent("playback_capture_window_complete chars="
+                        + Math.min(rangeEnd, capturedUntil) + "/" + rangeEnd
+                        + " chunks=" + state.chunkCount);
+            } catch (IOException failure) {
+                CrashLogProvider.recordEvent("playback_capture_window_failed start=" + sessionStart
+                        + " end=" + sessionEnd + " error=" + failure.getClass().getSimpleName());
+                throw failure;
+            } catch (Throwable failure) {
+                Throwable cause = failure instanceof java.lang.reflect.InvocationTargetException
+                        && ((java.lang.reflect.InvocationTargetException) failure).getCause() != null
+                        ? ((java.lang.reflect.InvocationTargetException) failure).getCause() : failure;
+                CrashLogProvider.recordEvent("playback_capture_window_failed start=" + sessionStart
+                        + " end=" + sessionEnd + " error=" + cause.getClass().getSimpleName());
+                throw new IOException("Could not generate selected chapters through ElevenReader's normal playback stream.", cause);
+            } finally {
+                ACTIVE_STREAM_CAPTURES.remove(tag);
+                try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, false); }
+                catch (Throwable ignored) {}
+                if (session != null) {
+                    try { session.getClass().getMethod("close").invoke(session); }
+                    catch (Throwable ignored) {}
+                }
+            }
+
+            // A final chunk can cross the window boundary. Resume from its
+            // aligned end so the next session cannot duplicate or skip text.
+            sessionStart = Math.min(rangeEnd, capturedUntil);
+            while (chapterCursor < chapters.size() && chapters.get(chapterCursor).end <= sessionStart) {
+                ChapterRow currentChapter = chapters.get(chapterCursor);
+                List<ChunkFile> chunks = listChunks(chunkDirectory);
+                ChapterResult result = exportChapter(bookDirectory, currentChapter, chunks, cancelSignal);
+                writeChapterSidecar(bookDirectory, result);
+                completed.put(currentChapter.index, result);
+                if (completed.size() % 50 == 0 || completed.size() == totalChapters) {
+                    writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
+                            publicationDate, description, readId, voiceId, totalChapters, completed);
+                }
+                if (progressListener != null) progressListener.onProgress(completed.size(), totalChapters);
+                chapterCursor++;
+                if (chapterCursor < chapters.size()) pruneChunksBefore(chunkDirectory, chapters.get(chapterCursor).start);
             }
         }
+        if (chapterCursor != chapters.size()) {
+            throw new IOException("Playback capture finished before all selected chapter boundaries were covered.");
+        }
+        if (progressListener != null) progressListener.onRangeProgress(rangeLength, rangeLength);
+        deleteDirectoryTree(chunkDirectory);
     }
 
     /** Retain the last chunk at/before the next chapter start and every later chunk. */

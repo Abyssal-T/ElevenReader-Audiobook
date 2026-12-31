@@ -118,7 +118,9 @@ public final class PlaybackExportWorker extends Worker {
                 || value.contains("select at least") || value.contains("could not create")
                 || value.contains("missing export request") || value.contains("not contiguous")
                 || value.contains("could not save it to downloads") || value.contains("no space left")
-                || value.contains("permission denied") || value.contains("ffmpeg") || value.contains("m4b assembly");
+                || value.contains("permission denied") || value.contains("ffmpeg") || value.contains("m4b assembly")
+                || value.contains("overlap") || value.contains("request is missing")
+                || value.contains("exceeds safety limit");
     }
 
     private void postCompletionNotification(Uri output) {

@@ -115,11 +115,15 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("writeChapterSidecar", capture)
         self.assertIn("pruneChunksBefore", capture)
         self.assertIn("onRangeStarted", capture)
+        self.assertIn("MAX_CAPTURE_SESSION_CHARS", capture)
+        self.assertIn("sessionStart = Math.min(rangeEnd, capturedUntil)", capture)
+        self.assertIn("playback_capture_window_complete", capture)
         self.assertLess(capture.index("getNextChunk.invoke(session)"),
                         capture.index("if (capturedUntil >= currentChapter.end)"))
         export = method_body(self.bridge, "private static File exportPlaybackBook(")
         self.assertIn("captureAndExportRange", export)
         self.assertIn("verifyExistingChapter", export)
+        self.assertIn("Chapter character ranges overlap", export)
 
 
 if __name__ == "__main__":
