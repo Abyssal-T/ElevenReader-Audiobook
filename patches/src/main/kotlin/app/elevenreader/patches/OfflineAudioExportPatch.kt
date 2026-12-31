@@ -7,8 +7,6 @@ import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.patch
 import app.morphe.patches.all.misc.extension.sharedExtensionPatch
-import org.jf.dexlib2.AccessFlags
-import org.jf.dexlib2.Opcode
 
 private const val EXPORT_BRIDGE =
     "Lapp/elevenreader/extension/OfflineAudioExportBridge;"
@@ -69,7 +67,7 @@ val offlineAudioExportPatch = patch(
         val activityMethod = ElevenReaderMainActivityOnCreateFingerprint.method
         val activityInstructions = activityMethod.implementation!!.instructions
         val returnIndices = activityInstructions.indices.filter {
-            activityInstructions[it].opcode == Opcode.RETURN_VOID
+            activityInstructions[it].opcode.name == "RETURN_VOID"
         }
         require(returnIndices.isNotEmpty()) {
             "MainActivity.onCreate has no RETURN_VOID instruction; refusing unsafe Activity injection."
@@ -85,7 +83,7 @@ val offlineAudioExportPatch = patch(
 
         // Confirm the expected Compose parameters before restoring the player hooks.
         val tileMethod = PlayerActionsDownloadTileFingerprint.method
-        require((tileMethod.accessFlags and AccessFlags.STATIC.value) != 0) {
+        require((tileMethod.accessFlags and 0x8) != 0) {
             "DownloadTile is no longer a static Compose function."
         }
         require(tileMethod.parameterTypes.size >= 2 &&
@@ -100,7 +98,7 @@ val offlineAudioExportPatch = patch(
         )
 
         val clickMethod = PlayerActionsDownloadTileClickFingerprint.method
-        require((clickMethod.accessFlags and AccessFlags.STATIC.value) != 0) {
+        require((clickMethod.accessFlags and 0x8) != 0) {
             "DownloadTile click handler is no longer static."
         }
         require(clickMethod.parameterTypes.size >= 2 &&
