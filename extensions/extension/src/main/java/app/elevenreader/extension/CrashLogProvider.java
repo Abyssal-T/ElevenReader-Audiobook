@@ -451,10 +451,12 @@ public final class CrashLogProvider {
     }
 
     /**
-     * Repairs the common malformed hierarchical form "https:host/path" before
-     * ElevenReader calls getQueryParameter(). Android parses that form as an
-     * opaque URI; adding the missing authority delimiter preserves its scheme,
-     * authority, path, query, and fragment without exposing any values in logs.
+     * Repairs opaque streaming URIs before ElevenReader calls getQueryParameter().
+     * Some malformed inputs arrive as "https:host/path"; others are wrapped in
+     * an unrelated one-letter scheme while their scheme-specific part contains
+     * an already absolute, percent-encoded HTTP(S)/WS(S) URL. Only promote a
+     * candidate when it independently parses as a hierarchical URL with an
+     * authority. Never log the URL, host, path, or query values.
      */
     public static Uri normalizeStreamingUriArgument(Object value) {
         if (!(value instanceof Uri)) {
@@ -474,26 +476,34 @@ public final class CrashLogProvider {
             return original;
         }
         String normalizedScheme = scheme.toLowerCase(Locale.ROOT);
-        if (!("http".equals(normalizedScheme) || "https".equals(normalizedScheme)
-                || "ws".equals(normalizedScheme) || "wss".equals(normalizedScheme))) {
-            inspectStreamingUriArgument(original);
-            return original;
-        }
-        // An opaque URI has no leading slash in its scheme-specific part. Treat
-        // the first segment as an authority only when it is a plausible host.
-        if (encodedPart.startsWith("/") || encodedPart.startsWith("//")
-                || encodedPart.matches(".*\\s+.*")) {
-            inspectStreamingUriArgument(original);
-            return original;
-        }
         try {
-            Uri candidate = Uri.parse(normalizedScheme + "://" + encodedPart);
-            String authority = candidate.getAuthority();
-            if (!candidate.isHierarchical() || authority == null || authority.isEmpty()) {
+            Uri candidate = null;
+            if (isSupportedStreamingScheme(normalizedScheme)
+                    && !encodedPart.startsWith("/") && !encodedPart.startsWith("//")
+                    && !encodedPart.matches(".*\\s+.*")) {
+                candidate = Uri.parse(normalizedScheme + "://" + encodedPart);
+            } else if (!isSupportedStreamingScheme(normalizedScheme)) {
+                // The opaque wrapper scheme itself is not meaningful to the
+                // streaming API. Recover only if its payload is a complete URL.
+                Uri direct = Uri.parse(encodedPart);
+                if (isValidStreamingUrl(direct)) {
+                    candidate = direct;
+                } else {
+                    String decodedPart = Uri.decode(encodedPart);
+                    if (!decodedPart.equals(encodedPart)) {
+                        Uri decoded = Uri.parse(decodedPart);
+                        if (isValidStreamingUrl(decoded)) candidate = decoded;
+                    }
+                }
+                append("streaming_uri_opaque_recovery scheme=" + normalizedScheme
+                        + " payload_length=" + encodedPart.length()
+                        + " candidate_found=" + (candidate != null));
+            }
+            if (!isValidStreamingUrl(candidate)) {
                 inspectStreamingUriArgument(original);
                 return original;
             }
-            append("streaming_uri_normalized scheme=" + normalizedScheme
+            append("streaming_uri_normalized scheme=" + candidate.getScheme().toLowerCase(Locale.ROOT)
                     + " authority_present=true path_length="
                     + (candidate.getEncodedPath() == null ? 0 : candidate.getEncodedPath().length())
                     + " has_query=" + (candidate.getEncodedQuery() != null));
@@ -504,6 +514,19 @@ public final class CrashLogProvider {
             inspectStreamingUriArgument(original);
             return original;
         }
+    }
+
+    private static boolean isSupportedStreamingScheme(String scheme) {
+        return "http".equals(scheme) || "https".equals(scheme)
+                || "ws".equals(scheme) || "wss".equals(scheme);
+    }
+
+    private static boolean isValidStreamingUrl(Uri candidate) {
+        if (candidate == null || !candidate.isHierarchical()) return false;
+        String scheme = candidate.getScheme();
+        String authority = candidate.getAuthority();
+        return scheme != null && isSupportedStreamingScheme(scheme.toLowerCase(Locale.ROOT))
+                && authority != null && !authority.isEmpty();
     }
 
     /**
