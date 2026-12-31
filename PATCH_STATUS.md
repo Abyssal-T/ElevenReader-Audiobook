@@ -37,10 +37,10 @@ The patch uses ElevenReader's own generated TTS chapter audio. It does not bundl
 ## On-device M4B runtime
 
 - FFmpegKit maintained audio runtime is included as an Android AAR dependency.
-- The AAR's JNI libraries are extracted during the Gradle build and packaged as resources in the patch JAR.
+- The AAR's JNI libraries and optional third-party notice asset are extracted during the Gradle build and packaged as resources in the patch JAR.
 - The patch injects those libraries into the patched APK's lib/<abi>/ folders. An existing app-provided libc++_shared.so is reused rather than overwritten.
-- The extension minimum SDK is 24 to satisfy the native runtime requirement.
-- Output: AAC-LC, 96 kb/s, mono, 24 kHz, M4B/MP4 container.
+- The extension minimum SDK is 26 to satisfy the native runtime requirement.
+- Output: AAC-LC, 96 kb/s, mono, 24 kHz, M4B/MP4 container. The Downloads filename uses the book title plus read ID.
 - Chapter navigation is written from aligned durations; available cover art and book metadata are included.
 - FFprobe checks the resulting file before it is copied to Downloads.
 - For estimated outputs above 3 GB, the assembler omits the faststart rewrite to avoid a second full-file rewrite and extra temporary storage.
@@ -59,13 +59,13 @@ The Python/FFmpeg worker remains useful for CI regression tests and manual recov
 
 ## CI validation
 
-Latest published bundle: v0.1.33.
+Latest published bundle: v0.1.36.
 
 Latest completed CI run:
 - Worker and large-book regression tests: passed.
 - Morphe bundle build and Android API checks: passed.
 - Release publication: passed.
-- The published MPP is approximately 22 MB, including the FFmpegKit native runtime payload.
+- The published MPP v0.1.36 is approximately 22.2 MB, including the FFmpegKit native runtime payload.
 
 These checks prove that the source compiles, the patch bundle is built, the native payload is packaged, and the separate worker tests pass. They do not prove that FFmpeg loads successfully inside ElevenReader on a physical device.
 
