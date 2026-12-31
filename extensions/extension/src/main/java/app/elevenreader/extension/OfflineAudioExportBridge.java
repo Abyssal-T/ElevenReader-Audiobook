@@ -373,6 +373,47 @@ public final class OfflineAudioExportBridge {
         return value.replaceAll("[^A-Za-z0-9._-]", "_");
     }
 
+    /** Adds a diagnostics entry while the account/settings screen is composed. */
+    public static void showSettingsDiagnosticsEntry() {
+        Activity activity = getCurrentActivity();
+        if (activity == null || activity.isFinishing()) return;
+        activity.runOnUiThread(() -> {
+            try {
+                android.view.View content = activity.findViewById(android.R.id.content);
+                if (!(content instanceof android.view.ViewGroup)) return;
+                android.view.ViewGroup root = (android.view.ViewGroup) content;
+                final int entryId = 0x0e11d1a6;
+                if (root.findViewById(entryId) != null) return;
+                android.widget.TextView entry = new android.widget.TextView(activity);
+                entry.setId(entryId);
+                entry.setText("Patch diagnostics  ·  Logs & crash report");
+                entry.setTextColor(android.graphics.Color.WHITE);
+                entry.setTextSize(14f);
+                entry.setTypeface(null, android.graphics.Typeface.BOLD);
+                entry.setGravity(android.view.Gravity.CENTER);
+                entry.setPadding(20, 14, 20, 14);
+                entry.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                        android.graphics.Color.rgb(48, 55, 68)));
+                entry.setBackground(new android.graphics.drawable.GradientDrawable() {{
+                    setColor(android.graphics.Color.rgb(48, 55, 68));
+                    setCornerRadius(24f);
+                }});
+                entry.setElevation(12f);
+                entry.setOnClickListener(v -> showDiagnostics(activity));
+                android.widget.FrameLayout.LayoutParams params =
+                        new android.widget.FrameLayout.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                                android.view.Gravity.BOTTOM | android.view.Gravity.END);
+                params.setMargins(16, 16, 16, 24);
+                root.addView(entry, params);
+                CrashLogProvider.recordEvent("settings_diagnostics_entry_attached");
+            } catch (Throwable failure) {
+                CrashLogProvider.recordEvent("settings_diagnostics_entry_failed=" + failure.getClass().getSimpleName());
+            }
+        });
+    }
+
     private static void showDiagnostics(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
         new AlertDialog.Builder(activity)
