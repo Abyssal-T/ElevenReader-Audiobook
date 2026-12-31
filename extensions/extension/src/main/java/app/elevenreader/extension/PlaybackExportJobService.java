@@ -42,6 +42,7 @@ public final class PlaybackExportJobService extends JobService {
     private static final String PREF_ERROR = "uidt_error";
     private static final String PREF_RUNNING = "uidt_running";
     private static final String PREF_HEARTBEAT = "uidt_heartbeat";
+    private static final String PREF_PROCESS_ID = "uidt_process_id";
     private static final String PREF_CANCEL_REQUESTED = "uidt_cancel_requested";
     private static final String KEY_REQUEST_PATH = "request_path";
     private static final int NOTIFICATION_ID = 0xE117;
@@ -77,14 +78,14 @@ public final class PlaybackExportJobService extends JobService {
         }
         if (preferences.getBoolean(PREF_CANCEL_REQUESTED, false)) {
             preferences.edit().putBoolean(PREF_RUNNING, false)
-                    .putLong(PREF_HEARTBEAT, 0L)
+                    .putLong(PREF_HEARTBEAT, 0L).putInt(PREF_PROCESS_ID, -1)
                     .putString(PREF_STATE, "PAUSED")
                     .putString(PREF_STAGE, "Export paused; verified chapters are kept.").commit();
             return false;
         }
         if (requestPath == null || requestPath.trim().isEmpty() || !new File(requestPath).isFile()) {
             preferences.edit().putBoolean(PREF_RUNNING, false)
-                    .putLong(PREF_HEARTBEAT, 0L)
+                    .putLong(PREF_HEARTBEAT, 0L).putInt(PREF_PROCESS_ID, -1)
                     .putString(PREF_STATE, "FAILED")
                     .putString(PREF_ERROR, "The saved export request is missing.").commit();
             CrashLogProvider.recordEvent("uidt_export_job_rejected_missing_request");
@@ -94,6 +95,7 @@ public final class PlaybackExportJobService extends JobService {
         activeJobs.put(parameters.getJobId(), active);
         preferences.edit().putBoolean(PREF_RUNNING, true)
                 .putLong(PREF_HEARTBEAT, System.currentTimeMillis())
+                .putInt(PREF_PROCESS_ID, android.os.Process.myPid())
                 .putString(PREF_STATE, "RUNNING")
                 .putString(PREF_STAGE, "Starting playback capture")
                 .remove(PREF_ERROR).commit();
@@ -217,7 +219,7 @@ public final class PlaybackExportJobService extends JobService {
         boolean reschedule = !appCancelled && !userStopped;
         SharedPreferences.Editor stoppedState = preferences.edit()
                 .putBoolean(PREF_RUNNING, false)
-                .putLong(PREF_HEARTBEAT, 0L)
+                .putLong(PREF_HEARTBEAT, 0L).putInt(PREF_PROCESS_ID, -1)
                 .putString(PREF_STATE, reschedule ? "RETRYING" : "PAUSED")
                 .putString(PREF_STAGE, reschedule
                         ? "System interrupted export; resuming from verified chapters."
@@ -266,10 +268,15 @@ public final class PlaybackExportJobService extends JobService {
     private Notification notification(String title, String text, int progress, int total) {
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
+        Intent cancelIntent = new Intent(this, PlaybackExportCancelReceiver.class);
+        cancelIntent.setAction(PlaybackExportCancelReceiver.ACTION_CANCEL);
+        PendingIntent cancelPending = PendingIntent.getBroadcast(this, NOTIFICATION_ID + 2,
+                cancelIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         builder.setSmallIcon(android.R.drawable.stat_sys_download)
                 .setContentTitle(title).setContentText(text)
                 .setOngoing(true).setOnlyAlertOnce(true)
-                .setCategory(Notification.CATEGORY_PROGRESS);
+                .setCategory(Notification.CATEGORY_PROGRESS)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel export", cancelPending);
         if (total > 0) builder.setProgress(total, Math.max(0, Math.min(progress, total)), false);
         else builder.setProgress(0, 0, true);
         return builder.build();
@@ -346,7 +353,7 @@ public final class PlaybackExportJobService extends JobService {
             stopHeartbeat(active);
             if (preferences.getInt(PREF_JOB_ID, -1) == entry.getKey()) {
                 preferences.edit().putBoolean(PREF_RUNNING, false)
-                        .putLong(PREF_HEARTBEAT, 0L).apply();
+                        .putLong(PREF_HEARTBEAT, 0L).putInt(PREF_PROCESS_ID, -1).apply();
             }
         }
         activeJobs.clear();

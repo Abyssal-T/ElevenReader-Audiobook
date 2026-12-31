@@ -46,6 +46,21 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", self.patch)
         self.assertIn("android.permission.BIND_JOB_SERVICE", self.patch)
 
+    def test_uidt_task_manager_stop_is_detected_and_notification_has_cancel_action(self):
+        bridge_active = method_body(self.bridge, "private static boolean isUserInitiatedExportActive(")
+        self.assertIn("PREF_UIDT_PROCESS_ID", bridge_active)
+        reconcile = method_body(self.bridge, "private static void reconcileInterruptedUserInitiatedExport(")
+        self.assertIn("Android stopped the export. Resume manually", reconcile)
+        self.assertIn("reconcileInterruptedUserInitiatedExport(activity.getApplicationContext(), preferences)", self.bridge)
+        job_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
+        job = job_path.read_text(encoding="utf-8")
+        self.assertIn("PlaybackExportCancelReceiver.ACTION_CANCEL", job)
+        self.assertIn("Cancel export", job)
+        receiver_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportCancelReceiver.java"
+        receiver = receiver_path.read_text(encoding="utf-8")
+        self.assertIn("cancelExportFromNotification(context)", receiver)
+        self.assertIn("PlaybackExportCancelReceiver", self.patch)
+
     def test_uidt_system_stop_does_not_become_user_cancel(self):
         service_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
         service = service_path.read_text(encoding="utf-8")

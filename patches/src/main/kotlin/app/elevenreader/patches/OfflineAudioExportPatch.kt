@@ -136,6 +136,10 @@ val offlineAudioExportPatch = patch(
                 setAttribute("android:enabled", "true")
                 setAttribute("android:directBootAware", "false")
             }
+            ensureReceiver("app.elevenreader.extension.PlaybackExportCancelReceiver") {
+                setAttribute("android:exported", "false")
+                setAttribute("android:enabled", "true")
+            }
             ensureReceiver("androidx.work.impl.utils.ForceStopRunnable\$BroadcastReceiver") {
                 setAttribute("android:enabled", "true")
                 setAttribute("android:exported", "false")

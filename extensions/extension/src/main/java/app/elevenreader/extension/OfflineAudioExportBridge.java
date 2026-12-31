@@ -121,6 +121,7 @@ public final class OfflineAudioExportBridge {
     private static final String PREF_UIDT_ERROR = "uidt_error";
     private static final String PREF_UIDT_RUNNING = "uidt_running";
     private static final String PREF_UIDT_HEARTBEAT = "uidt_heartbeat";
+    private static final String PREF_UIDT_PROCESS_ID = "uidt_process_id";
     private static final String PREF_UIDT_CANCEL_REQUESTED = "uidt_cancel_requested";
     private static final String UIDT_KEY_REQUEST_PATH = "request_path";
     private static final String UIDT_KEY_WORK_NAME = "work_name";
@@ -729,6 +730,7 @@ public final class OfflineAudioExportBridge {
     private static void tryAutoExport(Activity activity, boolean replaceExisting) {
         if (activity == null || activity.isFinishing() || streamingServiceRef == null) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        reconcileInterruptedUserInitiatedExport(activity.getApplicationContext(), preferences);
         if (!preferences.getBoolean(PREF_PENDING, false) || preferences.getBoolean(PREF_PAUSED, false)) return;
         String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
         String workName = preferences.getString(PREF_WORK_NAME, null);
@@ -931,8 +933,41 @@ public final class OfflineAudioExportBridge {
             if (scheduler != null && scheduler.getPendingJob(jobId) != null) return true;
         } catch (Throwable ignored) {}
         if (!preferences.getBoolean(PREF_UIDT_RUNNING, false)) return false;
+        int ownerPid = preferences.getInt(PREF_UIDT_PROCESS_ID, -1);
+        if (ownerPid != android.os.Process.myPid()) return false;
         long heartbeat = preferences.getLong(PREF_UIDT_HEARTBEAT, 0L);
         return heartbeat > 0L && System.currentTimeMillis() - heartbeat <= 60_000L;
+    }
+
+    /**
+     * A Task Manager stop kills the process without calling JobService.onStopJob.
+     * A persisted PID lets the next app launch distinguish that from a still-live
+     * job; pending jobs are left alone so system recovery can restart them.
+     */
+    private static void reconcileInterruptedUserInitiatedExport(Context context,
+                                                                 SharedPreferences preferences) {
+        if (Build.VERSION.SDK_INT < 34 || context == null || preferences == null
+                || !"RUNNING".equals(preferences.getString(PREF_UIDT_STATE, ""))) return;
+        int jobId = preferences.getInt(PREF_UIDT_JOB_ID, -1);
+        if (isUserInitiatedExportActive(context, preferences, jobId)) return;
+        preferences.edit().putBoolean(PREF_UIDT_RUNNING, false)
+                .putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
+                .putBoolean(PREF_PAUSED, true)
+                .putLong(PREF_UIDT_HEARTBEAT, 0L)
+                .putInt(PREF_UIDT_PROCESS_ID, -1)
+                .putString(PREF_UIDT_STATE, "PAUSED")
+                .putString(PREF_UIDT_STAGE, "Android stopped the export. Resume manually to continue from verified chapters.")
+                .commit();
+        CrashLogProvider.recordEvent("uidt_export_interrupted_process_death_marked_paused");
+    }
+
+    public static void cancelExportFromNotification(Context context) {
+        if (context == null) return;
+        if (Build.VERSION.SDK_INT >= 34) cancelUserInitiatedExport(context);
+        SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        preferences.edit().putBoolean(PREF_PAUSED, true).commit();
+        markExportPaused(context, null, null);
+        CrashLogProvider.recordEvent("uidt_export_cancelled_from_notification");
     }
 
     /**
@@ -1408,6 +1443,7 @@ public final class OfflineAudioExportBridge {
         if (activity == null || activity.isFinishing()) return;
         Object readMeta = currentReadMeta;
         SharedPreferences initialPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        reconcileInterruptedUserInitiatedExport(activity.getApplicationContext(), initialPreferences);
         boolean pendingAtOpen = initialPreferences.getBoolean(PREF_PENDING, false);
         String currentReadId = readMeta == null ? null : readIdOf(readMeta);
         String currentVoiceId = readMeta == null ? null : voiceIdOf(readMeta);
