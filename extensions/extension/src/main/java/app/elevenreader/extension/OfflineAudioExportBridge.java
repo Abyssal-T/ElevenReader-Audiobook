@@ -203,8 +203,19 @@ public final class OfflineAudioExportBridge {
 
         if ("DOWNLOAD".equals(actionName) && currentReadMeta != null
                 && activity != null && !activity.isFinishing() && unit != null) {
-            activity.runOnUiThread(() -> showDownloadChoices(activity, callback, action));
-            return unit;
+            // Do not insert an extra patch-owned download screen. Let ElevenReader
+            // handle its normal offline eligibility, quota response, and download UI.
+            Object meta = currentReadMeta;
+            String readId = readIdOf(meta);
+            String voiceId = voiceIdOf(meta);
+            if (readId != null && voiceId != null) {
+                persistPendingExport(activity, readId, voiceId);
+                CrashLogProvider.recordEvent("native_download_requested readId=" + safeLogValue(readId));
+            } else {
+                clearPendingExport(activity);
+                CrashLogProvider.recordEvent("native_download_requested_without_book_voice_identity");
+            }
+            return invokeOriginalCallback(callback, action);
         }
 
         if ("REMOVE_DOWNLOAD".equals(actionName) && currentReadMeta != null
@@ -215,34 +226,6 @@ public final class OfflineAudioExportBridge {
 
         if ("CANCEL_DOWNLOAD".equals(actionName)) clearPendingExport(activity);
         return invokeOriginalCallback(callback, action);
-    }
-
-    private static void showDownloadChoices(Activity activity, Object callback, Object downloadAction) {
-        if (activity.isFinishing()) return;
-        new AlertDialog.Builder(activity)
-                .setTitle("Download audiobook")
-                .setMessage("ElevenReader will perform its normal offline download. The patch will only export audio after ElevenReader reports that the download is ready. Your account's download eligibility and monthly limits still apply.")
-                .setPositiveButton("Download & export", (dialog, which) -> {
-                    Object meta = currentReadMeta;
-                    String readId = readIdOf(meta);
-                    String voiceId = voiceIdOf(meta);
-                    CrashLogProvider.recordEvent("download_and_export_selected readId=" + safeLogValue(readId));
-                    if (readId == null || voiceId == null) {
-                        new AlertDialog.Builder(activity).setTitle("Download unavailable")
-                                .setMessage("ElevenReader has not provided a book or voice identifier yet. Reopen the player and try again.")
-                                .setPositiveButton("OK", null).show();
-                        return;
-                    }
-                    persistPendingExport(activity, readId, voiceId);
-                    invokeOriginalCallback(callback, downloadAction);
-                })
-                .setNeutralButton("Download only", (dialog, which) -> {
-                    clearPendingExport(activity);
-                    CrashLogProvider.recordEvent("download_only_selected");
-                    invokeOriginalCallback(callback, downloadAction);
-                })
-                .setNegativeButton("Debug / crash log", (dialog, which) -> showDiagnostics(activity))
-                .show();
     }
 
     private static void showExportChoices(Activity activity, Object callback, Object removeAction) {
