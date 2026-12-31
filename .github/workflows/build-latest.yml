@@ -172,7 +172,14 @@ jobs:
               "version": version,
           }
           Path("release-assets/patches-bundle.json").write_text(
-              json.dumps(metadata, indent=2) + "\\n", encoding="utf-8"
+              json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
+          )
+          # Keep the generated patch index aligned with the versioned bundle.
+          patch_list_path = Path("release-assets/patches-list.json")
+          patch_list = json.loads(patch_list_path.read_text(encoding="utf-8"))
+          patch_list["version"] = version
+          patch_list_path.write_text(
+              json.dumps(patch_list, indent=2) + "\n", encoding="utf-8"
           )
           PY
 
