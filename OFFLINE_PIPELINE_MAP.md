@@ -145,6 +145,24 @@ Nested types include:
 
 The audio data path is the most valuable reusable implementation reference: it has the per-chapter identity, conversion/poll/download stages, streamed response consumption, chunk decoding, MP3 preroll handling and final chapter status. The patch should capture the final decoded audio/chapter file into its own store and then hand it to its own assembler. It should not need ElevenReader's offline playback cache, expiry policy, soundscape data, DRM release, or offline-read aggregate state for M4B output.
 
+## Important distinction: generated TTS chapters vs DRM/HLS media audiobooks
+
+The APK contains two distinct offline-download families. They should not be treated as one pipeline:
+
+- **Generated TTS chapters:** `OfflineReadsServiceImpl.downloadTtsRead` creates an offline read with the TTS type and schedules `OfflineReadsDownloadWorker` / `OfflineReadsDownloader`. The latter calls the chapter conversion and polling methods on `ReadsAPI`, then downloads the generated chapter response through its streamed response processor.
+- **Purchased/hosted media audiobooks:** `OfflineReadsServiceImpl.downloadMediaRead` is a separate path handled by `OfflineMediaDownloader`. The APK also contains a separate `DrmAPI.getDrmToken`, Axinom DRM components, a DRM download client, HLS cache handling, key-set IDs, and DRM license release workers.
+
+The API interface signatures found in DEX include:
+- `ReadsAPI.convertChapterForDownload(readId, voiceId, chapterIndex, ...)`
+- `ReadsAPI.convertAllChaptersForDownload(readId, voiceId, ...)`
+- `ReadsAPI.getChapterConversionStatus(readId, voiceId, chapterIndex, ...)`
+- `ReadsDownloadAPI.downloadRead(...)`
+- `DrmAPI.getDrmToken(...)`
+
+This is strong structural evidence that the TTS-generated chapter path and the DRM/HLS media-audiobook path are separate. It does **not** yet prove every response body is clear audio or identify every server policy. For our TTS-to-M4B goal, investigate and hook the generated TTS chapter pipeline first; do not route the job through the media-audiobook DRM/HLS downloader merely because both appear in the offline UI.
+
+Keep the app's DRM implementation and license lifecycle intact for media audiobooks. Export only audio the app makes available as ordinary usable audio through its authorized TTS generation/download path or another permitted app output. Do not attempt to extract or defeat protected HLS segments.
+
 ## Quota and restriction surfaces — what can be removed vs what cannot
 
 ### Client-side UI / client policy candidates
