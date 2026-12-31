@@ -184,15 +184,16 @@ The APK has explicit client handling for free-plan blocks, quota failures and a 
 
 ## Replacement strategy for this patch
 
-1. Keep the existing two-mode setting:
-   - **Server-backed mode:** invoke ElevenReader's normal offline conversion/download request, then copy verified completed chapter audio into the patch-owned cache. The backend quota remains authoritative.
-   - **Patch-managed client mode:** replace the client WorkManager orchestration/storage/UI with a patch-owned scheduler, cache and M4B pipeline, while using only supported remote conversion endpoints. It must still surface actual server errors; it must not fake success or suppress a backend rejection.
-2. Keep only the minimal native request/identity data needed: read ID, voice ID, chapter index/order, chapter title/metadata, conversion state and resulting MP3 bytes.
-3. Do not copy ElevenReader's offline entitlement/paywall screens, private offline database, DRM/HLS/media-read handling, soundscape downloads, or expiration cleanup into the patch-owned pipeline.
-4. Build a separate persistent job state machine: queued, converting, downloading, cached, assembling, complete, retryable error, permanent server error, cancelled. Persist per-chapter checkpoints and hashes; resume safely after process death.
-5. Capture audio after the downloader has decoded/validated the response, not by hooking an arbitrary player stream. Preserve the MP3 frame/preroll handling or prove it is unnecessary with ffprobe/decoding tests.
+1. Keep the native offline infrastructure as the default:
+   - Reuse ElevenReader's WorkManager scheduling, chapter database/status rows, download progress presentation, cancellation, retries, and restart recovery wherever the hooks allow it.
+   - Add a patch-owned capture/cache/export layer beside that pipeline. Do not replace the native scheduler or database simply to create M4B files.
+   - A setting may select whether the patch observes the normal server-backed offline request or manages only its own capture/export lifecycle. It must not imply that client changes bypass server entitlement or quota.
+2. Keep native book/voice/chapter identity and status information. Mirror only the minimal export checkpoints (chapter index/title, audio format, size, SHA-256, completion) into patch-owned storage.
+3. Preserve native offline/paywall/error UI for ordinary ElevenReader downloads. The M4B export UI may add its own progress/retry/status controls, but must not break existing download presentation. Keep DRM/HLS media-audiobook handling separate and intact.
+4. Build a separate persistent export state machine: waiting-for-native-download, capturing, cached, assembling, complete, retryable error, permanent source/server error, cancelled. Persist per-chapter checkpoints and hashes; resume safely after process death.
+5. Capture only usable audio delivered by the authorized generated-TTS path, after the app's normal response processing has produced accessible audio bytes/files. Preserve native MP3 preroll behavior where relevant; do not attempt to export protected HLS segments.
 6. Assemble cached chapter files into M4B with chapter markers and metadata in a separate background job. Keep ElevenReader responsive; never block its player or UI thread.
-7. Remove client-only quota/paywall navigation from the patch-managed mode only. Keep a clear server-rejected state when the API returns a quota/entitlement error.
+7. Leave actual server quota/entitlement failures visible and retryable only when the native app considers them retryable. Do not fake success or suppress backend rejection.
 
 ## Still requiring confirmation before replacing the native worker
 
