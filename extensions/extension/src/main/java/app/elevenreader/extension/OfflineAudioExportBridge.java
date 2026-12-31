@@ -761,7 +761,7 @@ public final class OfflineAudioExportBridge {
                                     if (progress.isShowing()) {
                                         progress.setMax(100);
                                         progress.setProgress(percent);
-                                        String remaining = eta.update(percent, 100, exportStarted);
+                                        String remaining = assemblyEta.update(percent, 100, assemblyStarted);
                                         progress.setMessage("Assembling M4B: " + percent + "%"
                                                 + (remaining.isEmpty() ? "" : "\nETA: " + remaining));
                                     }
@@ -783,7 +783,7 @@ public final class OfflineAudioExportBridge {
                                 progress.setMessage("Saving M4B to Downloads: "
                                         + android.text.format.Formatter.formatFileSize(activity, copied)
                                         + " / " + android.text.format.Formatter.formatFileSize(activity, total)
-                                        + (remaining.isEmpty() ? "" : "\\nETA: " + remaining));
+                                        + (remaining.isEmpty() ? "" : "\nETA: " + remaining));
                             }
                         }));
                 if (downloadsUri != null) cleanupPrivateWorkspace(chapterDirectory, m4b);
