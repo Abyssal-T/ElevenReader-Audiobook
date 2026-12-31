@@ -67,6 +67,15 @@ private object WssStreamingSessionChunkEmitFingerprint : Fingerprint(
     },
 )
 
+private object StreamingApiVoiceIdUriFingerprint : Fingerprint(
+    custom = { method, classDef ->
+        classDef.type == "Lio/elevenlabs/data/services/StreamingApiChunkFlowFactory;" &&
+            method.name == "ensureVoiceIdQueryParam" &&
+            method.returnType == "Landroid/net/Uri;" &&
+            method.parameterTypes.contains("Landroid/net/Uri;")
+    },
+)
+
 private val elevenReaderExtensionPatch = sharedExtensionPatch("extension")
 
 val offlineAudioExportPatch = patch(
@@ -247,6 +256,22 @@ val offlineAudioExportPatch = patch(
             0,
             """
                 invoke-static { p0 }, $EXPORT_BRIDGE->capturePlayerViewModel(Ljava/lang/Object;)V
+            """
+        )
+
+        // Record the exact structural shape of the URI passed to ElevenReader's
+        // voice-ID helper. This probe omits URI paths and all query values so auth
+        // tokens and read identifiers cannot leak into diagnostics.
+        val streamingUriMethod = StreamingApiVoiceIdUriFingerprint.method
+        val uriParameterIndex = streamingUriMethod.parameterTypes.indexOf("Landroid/net/Uri;")
+        require(uriParameterIndex >= 0 && streamingUriMethod.returnType == "Landroid/net/Uri;") {
+            "StreamingApiChunkFlowFactory.ensureVoiceIdQueryParam no longer matches the verified URI signature."
+        }
+        val uriRegister = uriParameterIndex + if ((streamingUriMethod.accessFlags and 0x8) == 0) 1 else 0
+        streamingUriMethod.addInstructions(
+            0,
+            """
+                invoke-static { p$uriRegister }, $CRASH_LOGGER->inspectStreamingUriArgument(Ljava/lang/Object;)V
             """
         )
 
