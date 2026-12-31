@@ -26,8 +26,12 @@ performing Base64 decoding or disk I/O on the app's callback thread.
 The cache provides per-book/voice/chapter/chunk isolation, atomic audio and
 metadata writes with fsync, SHA-256 verification, duplicate idempotency,
 conflicting-payload rejection, character range metadata, final-chunk state,
-and recovery by enumerating verified chunk pairs. The handoff records
-success, failure, and queue-saturation events in diagnostics.
+and recovery by enumerating verified chunk pairs. Chapter completeness is
+checked separately: indices must be contiguous from zero and only the final
+verified chunk may carry the final marker. The handoff records
+success, failure, and queue-saturation events in diagnostics. Its bounded queue
+keeps decoding and file writes off the app's callback thread; if saturated, it
+rejects capture rather than blocking normal playback.
 
 The supplied ElevenReader 1.7.42 APKM was inspected and yielded exact
 candidate fingerprints for:
