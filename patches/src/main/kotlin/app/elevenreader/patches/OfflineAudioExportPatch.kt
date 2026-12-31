@@ -98,7 +98,7 @@ val offlineAudioExportPatch = patch(
                         it.attribute("android:name") == permission
                     }
                 ) {
-                    manifest.root.appendChild("uses-permission") {
+                    manifest.root.insertChild(application.index, "uses-permission") {
                         setAttribute("android:name", permission)
                     }
                 }
