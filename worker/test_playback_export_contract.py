@@ -47,9 +47,11 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("android.permission.BIND_JOB_SERVICE", self.patch)
 
     def test_uidt_system_stop_does_not_become_user_cancel(self):
-        stopped = method_body(self.worker, "public boolean onStopJob(")
+        service_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
+        service = service_path.read_text(encoding="utf-8")
+        stopped = method_body(service, "public boolean onStopJob(")
         self.assertIn("boolean reschedule = !replacedByNewRequest && !appCancelled && !userStopped", stopped)
-        execute = method_body(self.worker, "private void execute(")
+        execute = method_body(service, "private void execute(")
         self.assertLess(execute.index("if (active.stopped.get())"),
                         execute.index("else if (active.cancelled.get()"))
         self.assertIn("Do not overwrite a system-retry state with a user-cancel state", execute)
