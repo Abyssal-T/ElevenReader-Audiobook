@@ -3,17 +3,14 @@ package app.elevenreader.extension;
 import android.content.Context;
 import android.util.Base64;
 
-import java.io.IOException;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Non-blocking handoff from a verified normal-generation stream callback to
- * the patch-owned cache. The app's callback must only enqueue; disk I/O and
- * Base64 decoding happen on this bounded background executor.
- *
- * No generation request is made here and no player buffer is intercepted.
+ * Non-blocking handoff from an accepted normal-generation audio event to the
+ * patch-owned cache. All decoding and disk writes happen on a background
+ * writer; this bridge never requests generation or touches player buffers.
  */
 public final class PlaybackStreamCaptureBridge {
     private static final int QUEUE_CAPACITY = 128;
@@ -30,11 +27,20 @@ public final class PlaybackStreamCaptureBridge {
 
     private PlaybackStreamCaptureBridge() {}
 
-    /**
-     * Enqueues one complete EnrichedAudioChunk payload after the app has
-     * accepted it. Caller supplies stable IDs and exact alignment bounds from
-     * the generation request/event; do not infer chapter identity from UI state.
-     */
+    /** Preferred adapter for ElevenReader's decoded byte[] audio event. */
+    public static boolean enqueueBytes(Context context, String bookId, String voiceId,
+                                       int chapterIndex, int chunkIndex, byte[] audio,
+                                       long startCharacter, long endCharacter,
+                                       boolean finalChunk) {
+        if (context == null || audio == null || audio.length == 0) return false;
+        final Context app = context.getApplicationContext() != null
+                ? context.getApplicationContext() : context;
+        final byte[] ownedAudio = audio.clone();
+        return submit(app, bookId, voiceId, chapterIndex, chunkIndex, ownedAudio,
+                startCharacter, endCharacter, finalChunk);
+    }
+
+    /** Compatibility adapter for serialized EnrichedAudioChunk payloads. */
     public static boolean enqueue(Context context, String bookId, String voiceId,
                                   int chapterIndex, int chunkIndex, String audioBase64,
                                   long startCharacter, long endCharacter,
@@ -42,32 +48,63 @@ public final class PlaybackStreamCaptureBridge {
         if (context == null || audioBase64 == null || audioBase64.isEmpty()) return false;
         final Context app = context.getApplicationContext() != null
                 ? context.getApplicationContext() : context;
-        final String book = bookId;
-        final String voice = voiceId;
         final String encoded = audioBase64;
         try {
             WRITER.execute(() -> {
                 try {
                     byte[] bytes = Base64.decode(encoded, Base64.DEFAULT);
-                    PlaybackAudioChunkCache.store(app, book, voice, chapterIndex,
-                            chunkIndex, bytes, startCharacter, endCharacter, finalChunk);
-                    CrashLogProvider.recordEvent("playback_chunk_cached book=" + book
-                            + " chapter=" + chapterIndex + " chunk=" + chunkIndex
-                            + " final=" + finalChunk + " bytes=" + bytes.length);
+                    persist(app, bookId, voiceId, chapterIndex, chunkIndex, bytes,
+                            startCharacter, endCharacter, finalChunk);
                 } catch (Throwable failure) {
-                    CrashLogProvider.recordEvent("playback_chunk_cache_failed chapter="
-                            + chapterIndex + " chunk=" + chunkIndex + " error=" + failure);
+                    recordFailure(chapterIndex, chunkIndex, failure);
                 }
             });
             return true;
         } catch (java.util.concurrent.RejectedExecutionException full) {
-            CrashLogProvider.recordEvent("playback_chunk_cache_queue_full chapter="
-                    + chapterIndex + " chunk=" + chunkIndex);
+            recordQueueFull(chapterIndex, chunkIndex);
             return false;
         }
     }
 
-    /** Wait-free status for diagnostics; does not expose mutable executor state. */
+    private static boolean submit(Context app, String bookId, String voiceId,
+                                  int chapterIndex, int chunkIndex, byte[] audio,
+                                  long startCharacter, long endCharacter,
+                                  boolean finalChunk) {
+        try {
+            WRITER.execute(() -> persist(app, bookId, voiceId, chapterIndex, chunkIndex,
+                    audio, startCharacter, endCharacter, finalChunk));
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException full) {
+            recordQueueFull(chapterIndex, chunkIndex);
+            return false;
+        }
+    }
+
+    private static void persist(Context app, String bookId, String voiceId,
+                                int chapterIndex, int chunkIndex, byte[] audio,
+                                long startCharacter, long endCharacter,
+                                boolean finalChunk) {
+        try {
+            PlaybackAudioChunkCache.store(app, bookId, voiceId, chapterIndex,
+                    chunkIndex, audio, startCharacter, endCharacter, finalChunk);
+            CrashLogProvider.recordEvent("playback_chunk_cached book=" + bookId
+                    + " chapter=" + chapterIndex + " chunk=" + chunkIndex
+                    + " final=" + finalChunk + " bytes=" + audio.length);
+        } catch (Throwable failure) {
+            recordFailure(chapterIndex, chunkIndex, failure);
+        }
+    }
+
+    private static void recordFailure(int chapterIndex, int chunkIndex, Throwable failure) {
+        CrashLogProvider.recordEvent("playback_chunk_cache_failed chapter="
+                + chapterIndex + " chunk=" + chunkIndex + " error=" + failure);
+    }
+
+    private static void recordQueueFull(int chapterIndex, int chunkIndex) {
+        CrashLogProvider.recordEvent("playback_chunk_cache_queue_full chapter="
+                + chapterIndex + " chunk=" + chunkIndex);
+    }
+
     public static int pendingWrites() {
         return WRITER.getQueue().size() + WRITER.getActiveCount();
     }
