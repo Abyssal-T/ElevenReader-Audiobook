@@ -52,6 +52,11 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
             "worker/assemble_offline_export.py",
             "worker/test_offline_export.py",
             "worker/termux-assemble.sh",
+            "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackAudioChunkCache.java",
+            "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackCacheArchiveExporter.java",
+            "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackStreamCaptureBridge.java",
+            "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackChunkSequence.java",
+            "worker/java/app/elevenreader/extension/PlaybackChunkSequenceSmokeTest.java",
         )
         for relative in removed:
             self.assertFalse((root / relative).exists(), f"Legacy offline component remains: {relative}")

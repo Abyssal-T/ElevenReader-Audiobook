@@ -1834,7 +1834,11 @@ public final class OfflineAudioExportBridge {
         }
         Collections.sort(allRows, Comparator.comparingInt(row -> row.index));
         for (int i = 0; i < allRows.size(); i++) {
-            if (allRows.get(i).index != i) throw new IOException("Chapter numbering is not contiguous.");
+            ChapterRow row = allRows.get(i);
+            if (row.index != i) throw new IOException("Chapter numbering is not contiguous.");
+            if (i > 0 && row.start < allRows.get(i - 1).end) {
+                throw new IOException("Chapter character ranges overlap; refusing to duplicate or misalign generated audio.");
+            }
         }
 
         List<ChapterRow> rows = new ArrayList<>();
