@@ -22,6 +22,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * On-device M4B assembler for verified chapter files produced by ElevenReader's
@@ -29,7 +32,11 @@ import java.util.Properties;
  * directory until the finished M4B has been verified and copied to Downloads.
  */
 public final class M4bAssembler {
-    public interface StageListener { void onStage(String stage); }
+    public interface StageListener {
+        void onStage(String stage);
+        default void onProgress(int percent) {}
+    }
+    public interface CancelSignal { boolean isCancelled(); }
 
     private static final int COPY_BUFFER = 1024 * 1024;
     private static final long MAX_MANIFEST_BYTES = 8L * 1024L * 1024L;
@@ -39,6 +46,11 @@ public final class M4bAssembler {
 
     public static File assemble(Context context, File chapterDirectory, File output,
                                 StageListener listener) throws IOException {
+        return assemble(context, chapterDirectory, output, listener, () -> false);
+    }
+
+    public static File assemble(Context context, File chapterDirectory, File output,
+                                StageListener listener, CancelSignal cancelSignal) throws IOException {
         if (context == null || chapterDirectory == null || output == null
                 || !chapterDirectory.isDirectory()) {
             throw new IllegalArgumentException("A completed chapter checkpoint directory and output path are required.");
@@ -64,6 +76,7 @@ public final class M4bAssembler {
             List<ChapterFile> chapters = new ArrayList<>(total);
             long totalDurationMs = 0;
             for (int i = 0; i < total; i++) {
+                checkCancelled(cancelSignal);
                 String[] fields = manifest.getProperty("completed." + i, "").split("\\|", 7);
                 if (fields.length != 7) throw new IOException("Chapter " + (i + 1) + " is missing from the export manifest.");
                 int index = parseInt(fields[0]);
@@ -112,7 +125,9 @@ public final class M4bAssembler {
                 throw new IOException("Could not clear an earlier partial M4B.");
             }
 
+            checkCancelled(cancelSignal);
             notify(listener, "Assembling M4B on this device…");
+            if (listener != null) listener.onProgress(0);
             StringBuilder command = new StringBuilder();
             command.append("-nostdin -hide_banner -loglevel error -y -f concat -safe 0 -i ")
                     .append(quote(concat.getAbsolutePath()))
@@ -131,7 +146,8 @@ public final class M4bAssembler {
             if (estimatedBytes < 3d * 1024d * 1024d * 1024d) command.append(" -movflags +faststart");
             command.append(" -f ipod ").append(quote(temporaryOutput.getAbsolutePath()));
 
-            com.arthenica.ffmpegkit.FFmpegSession session = FFmpegKit.execute(command.toString());
+            com.arthenica.ffmpegkit.FFmpegSession session =
+                    executeFfmpeg(command.toString(), totalDurationMs, listener, cancelSignal);
             if (!ReturnCode.isSuccess(session.getReturnCode())) {
                 String detail = session.getFailStackTrace();
                 throw new IOException("FFmpeg could not assemble the M4B."
@@ -141,6 +157,7 @@ public final class M4bAssembler {
                 throw new IOException("FFmpeg completed without producing an M4B file.");
             }
 
+            checkCancelled(cancelSignal);
             notify(listener, "Verifying M4B audio and chapter navigation…");
             String probeCommand = "-v error -show_entries format=duration:stream=codec_name:chapter=id -of json "
                     + quote(temporaryOutput.getAbsolutePath());
@@ -159,12 +176,14 @@ public final class M4bAssembler {
                 throw new IOException("The finished file failed AAC audio, duration, or chapter-count validation.");
             }
 
+            checkCancelled(cancelSignal);
             try {
                 Files.move(temporaryOutput.toPath(), output.toPath(),
                         StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
                 Files.move(temporaryOutput.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
+            if (listener != null) listener.onProgress(100);
             notify(listener, "M4B complete and verified.");
             return output;
         } catch (org.json.JSONException failure) {
@@ -175,6 +194,52 @@ public final class M4bAssembler {
             temporaryOutput.delete();
             deleteRecursively(work);
         }
+    }
+
+    private static com.arthenica.ffmpegkit.FFmpegSession executeFfmpeg(
+            String command, long totalDurationMs, StageListener listener, CancelSignal cancelSignal)
+            throws IOException {
+        CountDownLatch completed = new CountDownLatch(1);
+        AtomicReference<com.arthenica.ffmpegkit.FFmpegSession> result = new AtomicReference<>();
+        com.arthenica.ffmpegkit.FFmpegSession running = FFmpegKit.executeAsync(
+                command,
+                session -> {
+                    result.set(session);
+                    completed.countDown();
+                },
+                null,
+                statistics -> {
+                    if (listener != null && totalDurationMs > 0) {
+                        double ratio = statistics.getTime() / (double) totalDurationMs;
+                        int percent = (int) Math.max(0, Math.min(99, ratio * 100d));
+                        listener.onProgress(percent);
+                    }
+                });
+        boolean cancelSent = false;
+        try {
+            while (!completed.await(250, TimeUnit.MILLISECONDS)) {
+                if (!cancelSent && isCancelled(cancelSignal)) {
+                    FFmpegKit.cancel(running.getSessionId());
+                    cancelSent = true;
+                }
+            }
+        } catch (InterruptedException interrupted) {
+            FFmpegKit.cancel(running.getSessionId());
+            Thread.currentThread().interrupt();
+            throw new IOException("M4B assembly was interrupted.", interrupted);
+        }
+        if (isCancelled(cancelSignal)) throw new IOException("Export cancelled.");
+        com.arthenica.ffmpegkit.FFmpegSession session = result.get();
+        if (session == null) throw new IOException("FFmpeg ended without returning a session.");
+        return session;
+    }
+
+    private static boolean isCancelled(CancelSignal signal) {
+        return signal != null && signal.isCancelled();
+    }
+
+    private static void checkCancelled(CancelSignal signal) throws IOException {
+        if (isCancelled(signal)) throw new IOException("Export cancelled.");
     }
 
     private static Properties readManifest(File directory) throws IOException {
