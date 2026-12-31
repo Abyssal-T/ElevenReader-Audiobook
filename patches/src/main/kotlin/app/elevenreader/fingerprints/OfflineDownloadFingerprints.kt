@@ -107,3 +107,27 @@ internal object AlignmentGetCharDurationsMsFingerprint : Fingerprint(
     returnType = "Ljava/util/List;",
     parameters = listOf()
 )
+
+/** Public Flow-producing entry point for ordinary chapter text/audio generation. */
+internal object TextStreamServiceStreamTextFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/data/services/TextStreamServiceImpl;",
+    name = "streamText",
+    returnType = "Lvk3;",
+    parameters = listOf(
+        "Ljava/lang/String;", "Ljava/lang/String;", "Ljava/lang/String;",
+        "Ljava/lang/String;", "F", "Ljava/lang/String;", "Ljava/lang/String;",
+        "Ljava/lang/String;", "Z"
+    )
+)
+
+/** Coroutine implementation of the actual WebSocket generation attempt. */
+internal object TextStreamServiceStreamAttemptFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/data/services/TextStreamServiceImpl;",
+    name = "streamAttempt",
+    returnType = "Ljava/lang/Object;",
+    parameters = listOf(
+        "Lvy7;", "Ljava/lang/String;", "Ljava/util/List;", "Ljava/lang/String;",
+        "Ljava/lang/String;", "Ljava/util/List;", "Ljava/lang/String;",
+        "Lio/elevenlabs/data/services/TextStreamServiceImpl$PageProgress;", "Ljz1;"
+    )
+)
