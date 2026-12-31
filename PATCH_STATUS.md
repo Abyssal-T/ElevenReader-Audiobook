@@ -15,46 +15,61 @@ The entry is currently implemented as a native Android overlay attached to
 the account screen's content root, not as a native Compose list row. It
 requires visual and navigation validation on the target device.
 
-## Normal-playback audio capture foundation
+## Patch-owned audio cache and export foundation
 
-Added `PlaybackAudioChunkCache`, a patch-owned durable chunk store, and
-`PlaybackStreamCaptureBridge`, a bounded background writer. The bridge now
-accepts the decoded `byte[]` audio payload used by ElevenReader's ordinary
-stream event, as well as serialized Base64 payloads. Decoding and disk writes
-are moved off the callback thread. Cache writes are atomic and synced; each
-chunk carries a SHA-256 digest, character range, and final marker. Duplicate
-retries are idempotent only when both audio and metadata match; conflicting
-payloads or alignment metadata are rejected. Chapter completion requires
-contiguous indices starting at zero and a final marker on the last chunk only.
+Added `PlaybackAudioChunkCache`, a durable, hash-verified chunk store, and
+`PlaybackStreamCaptureBridge`, a bounded background writer. Added
+`PlaybackCacheArchiveExporter`, which concatenates verified chunks into
+chapter MP3 entries and writes the schema-2 archive consumed by the existing
+Python M4B worker.
 
-DEX inspection established a more precise normal-generation path:
-- `TextStreamServiceImpl.streamText(...): Flow` is the ordinary stream entry;
-- `TextStreamServiceImpl.streamAttempt(...)` owns each coroutine attempt;
-- `TextStreamServiceImpl$streamAttempt$webSocket$1.onMessage(WebSocket, String)`
-  decodes each server response;
-- the decoder constructs `TextStreamEvent.Audio(byte[], String, boolean)`
-  and separate `TextStreamEvent.Alignment` events. Audio events carry MP3\n  bytes, stream ID, and an `isModerated` flag (not a final-chunk flag); a\n  separate `TextStreamEvent.Completed` event marks completion of a page stream;
-- response objects expose `readId` and `streamId`, and alignment DTOs expose
-  character strings, character start times, and character durations.
+These are foundations only. The bridge is not called by ElevenReader, and
+the exporter does not invoke FFmpeg or create the final M4B.
 
-Exact fingerprints for these methods and data accessors are recorded in the
-patch source. The earlier `EnrichedAudioChunk` fingerprints describe a related
-model but are not the actual WebSocket callback's emitted event shape.
+## APK investigation — corrected findings
 
-Added `PlaybackCacheArchiveExporter`. It validates complete per-chapter chunk sequences, concatenates audio chunks in order, computes chapter SHA-256 hashes, writes the schema-2 manifest, and produces the ZIP archive format accepted by `worker/assemble_offline_export.py`. This connects the patch-owned cache to the existing M4B assembly pipeline, but does not yet invoke FFmpeg or create the final M4B itself.\n\nThe previous investigation into `ReadAloudSession` and `DocumentReadAloudViewModel` was the wrong subsystem for the requested feature and has been removed from the implementation plan. These APIs are not part of the intended capture path.
+The earlier assumption that `TextStreamServiceImpl.streamText()` was the
+verified ordinary chapter-playback generator was incorrect.
 
-The capture bridge is still not called by ElevenReader. The remaining blocker
-is mapping the stream's read/voice/session/chapter identity and the relationship
-between audio and alignment events across retries. The callback's captured
-fields include a session UUID and page-progress state, but those alone do not
-prove chapter index or voice identity. No speculative hook has been installed.
-No normal-playback capture or end-to-end M4B generation from this cache is
-claimed yet.
+DEX call-site inspection shows:
+- `TextStreamService.streamText()` is called from
+  `ReadAloudSession.streamPage()`;
+- the same stream API is also used by
+  `SystemTtsSynthesizer.collectStream()`, which feeds the Android system-TTS
+  synthesis pipeline;
+- neither call site, as currently mapped, provides a verified book ID plus
+  chapter index to the capture bridge;
+- `TextStreamEvent.Audio` contains MP3 bytes and a stream ID, but its
+  `isModerated` field is not a final-chunk marker. A separate
+  `TextStreamEvent.Completed` marks completion of a stream/page, not proven
+  completion of a book chapter.
 
-## Existing export pipeline
+The APK does contain an explicit per-chapter audio-conversion path in
+`OfflineReadsDownloader`. Its stream collector receives read ID, voice ID,
+chapter index, chapter character range, and the generated audio chunks, and
+recognizes the final audio chunk. However, this is the app's offline-download
+worker and is tied to offline-download state/quota. It is documented as a
+reference only and is not an acceptable integration point for the requested
+feature.
 
-The project retains its checkpointed chapter archive exporter, alignment-aware
-chapter extraction, Python/FFmpeg M4B assembler, and Termux assembly helper.
-The worker and large-book regression tests have passed in recent CI runs;
-bundle validation for the latest source changes is still running. Target-device
-validation is not claimed.
+No hook has been installed into either Read Aloud or the offline-download
+worker. No normal-player chapter-generation hook has yet been verified.
+The exact ordinary playback source and its chapter identity must be mapped
+before connecting it to the cache; otherwise the patch could capture the
+wrong subsystem or create incorrectly segmented chapters.
+
+## Existing M4B assembly pipeline
+
+The repository retains the Python/FFmpeg M4B assembler, metadata and cover
+support, chapter navigation, validation, and large-book regression tests.
+The Android patch-owned cache currently stops at archive creation. There is
+not yet an integrated on-device/background job that takes the patch-owned
+archive and produces a final M4B.
+
+## Completion status
+
+Not complete. There is currently no verified ordinary-player capture,
+no automatic chapter completion/identity mapping, no integrated M4B job
+from the patch-owned cache, and no end-to-end playable M4B test. The latest
+worker regression job passed; the Morphe bundle build is still running.
+Target-device validation is not claimed.
