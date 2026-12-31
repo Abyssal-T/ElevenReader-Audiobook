@@ -43,6 +43,21 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
                               "offlineConversion", "offline_conversion"):
                 self.assertNotIn(forbidden, body, f"{signature} must stay on normal playback")
 
+    def test_legacy_offline_export_components_are_absent(self):
+        root = Path(__file__).resolve().parents[1]
+        removed = (
+            "patches/src/main/kotlin/app/elevenreader/export/BookExportCoordinator.kt",
+            "patches/src/main/kotlin/app/elevenreader/export/OfflineChapterAudioCollector.kt",
+            "patches/src/main/kotlin/app/elevenreader/export/OfflineExportArchiveWriter.kt",
+            "worker/assemble_offline_export.py",
+            "worker/test_offline_export.py",
+            "worker/termux-assemble.sh",
+        )
+        for relative in removed:
+            self.assertFalse((root / relative).exists(), f"Legacy offline component remains: {relative}")
+        self.assertNotIn("getOfflineReadData", self.bridge)
+        self.assertNotIn("isOfflineReady", self.bridge)
+
     def test_player_download_actions_route_to_exporter(self):
         body = method_body(self.bridge, "public static Object dispatchDownloadAction(")
         self.assertIn("beginExport", body)
