@@ -73,6 +73,7 @@ public final class OfflineAudioExportBridge {
         default void onStage(String stage) {}
         default void onAssemblyProgress(int percent) {}
         default void onCopyProgress(long copiedBytes, long totalBytes) {}
+        default void onRangeProgress(long capturedCharacters, long totalCharacters) {}
     }
     private interface CopyProgressListener {
         void onProgress(long copiedBytes, long totalBytes);
@@ -306,13 +307,26 @@ public final class OfflineAudioExportBridge {
         }
     }
 
-        private static List<ChunkFile> capturePlaybackRange(
-            Object service, String readId, String voiceId, long startPosition, long endPosition,
-            File chunkDirectory, AtomicBoolean cancelSignal
+            /**
+     * One isolated playback session feeds a contiguous chapter range. Each
+     * chapter is exported and checkpointed as soon as its final aligned
+     * character arrives, so interruption only loses the in-flight chapter.
+     */
+    private static void captureAndExportRange(
+            Object service, String readId, String voiceId, List<ChapterRow> chapters,
+            File chunkDirectory, File bookDirectory, File manifestFile,
+            String bookTitle, String author, String narrator, String language, String genre,
+            String publicationDate, String description, int totalChapters,
+            java.util.SortedMap<Integer, ChapterResult> completed,
+            ExportProgressListener progressListener, AtomicBoolean cancelSignal
     ) throws IOException {
-        if (endPosition <= startPosition) throw new IOException("Selected playback range is empty.");
+        if (chapters == null || chapters.isEmpty()) return;
         if (chunkDirectory.exists()) deleteDirectoryTree(chunkDirectory);
         if (!chunkDirectory.mkdirs()) throw new IOException("Could not create playback range capture directory.");
+        ChapterRow first = chapters.get(0);
+        ChapterRow last = chapters.get(chapters.size() - 1);
+        long startPosition = first.start;
+        long endPosition = last.end;
         String tag = "m4b-export-" + UUID.randomUUID().toString();
         CaptureState state = new CaptureState(chunkDirectory, startPosition, endPosition);
         Object session = null;
@@ -334,8 +348,11 @@ public final class OfflineAudioExportBridge {
             Method hasEnded = session.getClass().getMethod("hasEnded");
             Method getNextChunk = session.getClass().getMethod("getNextChunk");
             Method getError = session.getClass().getMethod("getError");
+            int chapterCursor = 0;
+            long lastReportedPosition = Long.MIN_VALUE;
+            long lastReportAt = 0L;
             long started = System.currentTimeMillis();
-            while (true) {
+            while (chapterCursor < chapters.size()) {
                 if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
                 Throwable captureFailure;
                 long capturedUntil;
@@ -346,7 +363,24 @@ public final class OfflineAudioExportBridge {
                 if (captureFailure != null) {
                     throw new IOException("A playback audio chunk could not be saved.", captureFailure);
                 }
-                if (capturedUntil >= endPosition) break;
+                ChapterRow currentChapter = chapters.get(chapterCursor);
+                if (capturedUntil >= currentChapter.end) {
+                    List<ChunkFile> chunks = listChunks(chunkDirectory);
+                    ChapterResult result = exportChapter(bookDirectory, currentChapter, chunks, cancelSignal);
+                    writeChapterSidecar(bookDirectory, result);
+                    completed.put(currentChapter.index, result);
+                    if (completed.size() % 50 == 0 || completed.size() == totalChapters) {
+                        writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
+                                publicationDate, description, readId, voiceId, totalChapters, completed);
+                    }
+                    if (progressListener != null) progressListener.onProgress(completed.size(), totalChapters);
+                    chapterCursor++;
+                    if (chapterCursor < chapters.size()) {
+                        pruneChunksBefore(chunkDirectory, chapters.get(chapterCursor).start);
+                    }
+                    continue;
+                }
+
                 Object streamError = getError.invoke(session);
                 if (streamError instanceof Throwable) {
                     throw new IOException("ElevenReader playback stream failed.", (Throwable) streamError);
@@ -355,12 +389,8 @@ public final class OfflineAudioExportBridge {
                 if (hasBytes) {
                     getNextChunk.invoke(session);
                 } else if (Boolean.TRUE.equals(hasEnded.invoke(session))) {
-                    synchronized (state) {
-                        if (state.nextPosition < endPosition) {
-                            throw new IOException("Playback stream ended before the selected chapter range was complete.");
-                        }
-                    }
-                    break;
+                    throw new IOException("Playback stream ended before chapter "
+                            + (currentChapter.index + 1) + " was complete.");
                 } else {
                     if (System.currentTimeMillis() - started > 6L * 60L * 60L * 1000L) {
                         throw new IOException("Playback generation timed out.");
@@ -372,10 +402,22 @@ public final class OfflineAudioExportBridge {
                         throw new IOException("Playback generation was interrupted.", interrupted);
                     }
                 }
+                if (progressListener != null) {
+                    synchronized (state) { capturedUntil = state.nextPosition; }
+                    long now = System.currentTimeMillis();
+                    if (capturedUntil != lastReportedPosition && now - lastReportAt >= 350L) {
+                        progressListener.onRangeProgress(
+                                Math.max(0L, Math.min(endPosition - startPosition, capturedUntil - startPosition)),
+                                endPosition - startPosition);
+                        lastReportedPosition = capturedUntil;
+                        lastReportAt = now;
+                    }
+                }
             }
-            List<ChunkFile> chunks = listChunks(chunkDirectory);
-            if (chunks.isEmpty()) throw new IOException("Playback generated no audio chunks for the selected range.");
-            return chunks;
+            if (progressListener != null) {
+                progressListener.onRangeProgress(endPosition - startPosition, endPosition - startPosition);
+            }
+            deleteDirectoryTree(chunkDirectory);
         } catch (IOException failure) {
             throw failure;
         } catch (Throwable failure) {
@@ -390,6 +432,23 @@ public final class OfflineAudioExportBridge {
             if (session != null) {
                 try { session.getClass().getMethod("close").invoke(session); }
                 catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    /** Retain the last chunk at/before the next chapter start and every later chunk. */
+    private static void pruneChunksBefore(File directory, long nextChapterStart) throws IOException {
+        List<ChunkFile> chunks = listChunks(directory);
+        if (chunks.size() < 3) return;
+        int keepFrom = 0;
+        for (int i = 0; i < chunks.size(); i++) {
+            if (chunks.get(i).position <= nextChapterStart) keepFrom = i;
+            else break;
+        }
+        for (int i = 0; i < keepFrom; i++) {
+            File file = chunks.get(i).file;
+            if (file.exists() && !file.delete()) {
+                throw new IOException("Could not prune a completed playback chunk checkpoint.");
             }
         }
     }
@@ -1534,7 +1593,7 @@ public final class OfflineAudioExportBridge {
         }
     }
 
-        private static File exportPlaybackBook(
+            private static File exportPlaybackBook(
             Context context, String readId, String voiceId, String bookTitle,
             String author, String narrator, String language, String genre,
             String publicationDate, String description, String coverUrl,
@@ -1619,20 +1678,9 @@ public final class OfflineAudioExportBridge {
                 ChapterRow last = group.get(group.size() - 1);
                 File captureDirectory = new File(bookDirectory,
                         "capture-range-" + first.index + "-" + last.index + "-" + groupNumber++);
-                List<ChunkFile> chunks = capturePlaybackRange(isolatedService, readId, voiceId,
-                        first.start, last.end, captureDirectory, cancelSignal);
-                for (ChapterRow row : group) {
-                    if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
-                    ChapterResult result = exportChapter(bookDirectory, row, chunks, cancelSignal);
-                    writeChapterSidecar(bookDirectory, result);
-                    completed.put(row.index, result);
-                    if (completed.size() % 50 == 0 || completed.size() == rows.size()) {
-                        writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
-                                publicationDate, description, readId, voiceId, rows.size(), completed);
-                    }
-                    if (progressListener != null) progressListener.onProgress(completed.size(), rows.size());
-                }
-                deleteDirectoryTree(captureDirectory);
+                captureAndExportRange(isolatedService, readId, voiceId, group, captureDirectory,
+                        bookDirectory, manifestFile, bookTitle, author, narrator, language, genre,
+                        publicationDate, description, rows.size(), completed, progressListener, cancelSignal);
                 group.clear();
             }
             if (next != null) group.add(next);
