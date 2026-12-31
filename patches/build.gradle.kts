@@ -25,11 +25,44 @@ patches {
 }
 
 val patchListGeneratorClasspath = configurations.create("patchListGeneratorClasspath")
+val ffmpegNativeAar = configurations.create("ffmpegNativeAar") {
+    isTransitive = false
+}
+
+val extractFfmpegNativeLibraries = tasks.register<Copy>("extractFfmpegNativeLibraries") {
+    from({ zipTree(ffmpegNativeAar.singleFile) }) {
+        include("jni/**/*.so")
+        eachFile {
+            val segments = relativePath.segments
+            if (segments.size == 3 && segments[0] == "jni") {
+                relativePath = RelativePath(true, "native", segments[1], segments[2])
+            } else {
+                exclude()
+            }
+        }
+        includeEmptyDirs = false
+    }
+    into(layout.buildDirectory.dir("generated/resources/ffmpeg"))
+    doLast {
+        val root = destinationDir
+        val libraries = root.walkTopDown()
+            .filter { it.isFile && it.extension == "so" }
+            .map { it.relativeTo(root).invariantSeparatorsPath }
+            .sorted()
+            .toList()
+        require(libraries.isNotEmpty()) { "The FFmpegKit AAR contains no Android native libraries." }
+        root.resolve("native/ffmpeg-libs.txt").apply {
+            parentFile.mkdirs()
+            writeText(libraries.joinToString("\n") + "\n")
+        }
+    }
+}
 
 dependencies {
     implementation(libs.morphe.patches.library)
     compileOnly(libs.gson)
     patchListGeneratorClasspath(libs.gson)
+    ffmpegNativeAar(libs.ffmpegkit.audio)
     signature(libs.android.api.signature) { artifact { type = "signature" } }
 }
 
