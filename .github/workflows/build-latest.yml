@@ -167,7 +167,6 @@ jobs:
               b"app/elevenreader/extension/OfflineAudioExportBridge$WorkManagerResourceContext": "WorkManager resource context",
               b"androidx/work/WorkManager": "WorkManager runtime",
               b"com/arthenica/ffmpegkit/FFmpegKit": "FFmpegKit runtime",
-              b"com/arthenica/ffmpegkit/FFprobeKit": "FFprobeKit runtime",
           }
 
           bytecode_blobs = []
@@ -199,7 +198,15 @@ jobs:
           if not bytecode_blobs:
               raise SystemExit("The extension contains no class or DEX bytecode payload.")
           merged = b"".join(payload for _, payload in bytecode_blobs)
+          # R8 may inline the small FFprobeKit facade into its underlying executor.
+          has_ffprobe = (
+              b"com/arthenica/ffmpegkit/FFprobeKit" in merged
+              or (b"com/arthenica/ffmpegkit/FFprobeSession" in merged
+                  and b"ffprobeExecute" in merged)
+          )
           missing = [description for name, description in required.items() if name not in merged]
+          if not has_ffprobe:
+              missing.append("FFprobe execution API (FFprobeKit or inlined FFprobeSession/ffprobeExecute)")
           if missing:
               raise SystemExit("Extension bytecode is missing required runtime classes: " + ", ".join(missing))
           print(f"Verified {len(bytecode_blobs)} class/DEX payload(s) contain all exporter, scheduler, WorkManager, and FFmpegKit classes.")
