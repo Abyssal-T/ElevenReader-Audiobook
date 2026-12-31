@@ -358,10 +358,11 @@ public final class OfflineAudioExportBridge {
                             }
                             for (int i = first - 1; i < last; i++) selected.add(i);
                         }
-                        if (selected.isEmpty()) {
-                            throw new IllegalArgumentException("Select at least one chapter or enter a start/end range.");
+                        if (selected.isEmpty() && (!firstText.isEmpty() || !lastText.isEmpty())) {
+                            throw new IllegalArgumentException("The selected range contains no chapters.");
                         }
-                        ExportSelection choice = new ExportSelection(selected, chapters.size());
+                        ExportSelection choice = selected.isEmpty()
+                                ? null : new ExportSelection(selected, chapters.size());
                         dialog.dismiss();
                         showSelectionPreview(activity, labels, characterCounts, selected, choice);
                     } catch (Throwable failure) {
@@ -705,7 +706,15 @@ public final class OfflineAudioExportBridge {
                 (dialog, which) -> cancelRequested.set(true));
         progress.show();
         Thread worker = new Thread(() -> {
+            android.os.PowerManager.WakeLock wakeLock = null;
             try {
+                android.os.PowerManager power =
+                        (android.os.PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+                if (power != null) {
+                    wakeLock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,
+                            "ElevenReader:AudiobookExport");
+                    wakeLock.acquire(6L * 60L * 60L * 1000L);
+                }
                 File directory = new File(activity.getFilesDir(), "elevenreader-exports");
                 final long exportStarted = android.os.SystemClock.elapsedRealtime();
                 final EtaTracker eta = new EtaTracker();
@@ -795,6 +804,10 @@ public final class OfflineAudioExportBridge {
                             .setPositiveButton("Retry", (dialog, which) -> beginExport(activity))
                             .setNegativeButton("Later", null).show();
                 });
+            } finally {
+                if (wakeLock != null && wakeLock.isHeld()) {
+                    try { wakeLock.release(); } catch (Throwable ignored) {}
+                }
             }
         }, "ElevenReader-Audiobook-Export");
         worker.setDaemon(true);
