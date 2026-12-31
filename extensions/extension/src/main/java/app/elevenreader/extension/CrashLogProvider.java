@@ -94,6 +94,12 @@ public final class CrashLogProvider {
         }
     }
 
+    private static void checkpoint(String name) {
+        append("=== CHECKPOINT: " + name + " ===");
+        append("time=" + new Date() + " pid=" + Process.myPid()
+                + " thread=" + Thread.currentThread().getName());
+    }
+
     /** Checkpoint immediately before the original PairIP license check. */
     public static void beforePairIpLicense(Context context) {
         checkpoint("before_pairip_license");
