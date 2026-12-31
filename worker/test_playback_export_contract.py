@@ -103,7 +103,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("jobFinished(parameters, retry)", service)
         self.assertIn("return reschedule;", service)
         self.assertIn("runExportRequest(", service)
-        self.assertIn("PREF_UIDT_HEARTBEAT", service)
+        self.assertIn("PREF_HEARTBEAT", service)
         self.assertIn("scheduleAtFixedRate", service)
         self.assertIn("mainHandler.post", service)
         self.assertIn("stopHeartbeat(active)", service)
@@ -184,7 +184,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
                         self.worker.index("ensurePlaybackServiceAvailable"))
 
     def test_download_publication_recovers_without_regenerating(self):
-        run = method_body(self.bridge, "public static Uri runExportRequest(")
+        run = method_body(self.bridge, "private static Uri runExportRequestInternal(")
         copy = method_body(self.bridge, "private static Uri copyToDownloads(")
         self.assertIn("requestIdentity", run)
         self.assertIn("recoverPublishedOutput", run)
