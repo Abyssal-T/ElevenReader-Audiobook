@@ -62,10 +62,8 @@ import androidx.work.WorkManager;
 import androidx.work.WorkInfo;
 
 /**
- * Runtime-side exporter for audio already saved by ElevenReader's own offline
- * download worker. It only makes an optional, size-limited HTTPS request for
- * cover art from trusted ElevenLabs/Google Storage hosts; it never changes offline eligibility,
- * quotas, DRM state, or download status.
+ * Runtime-side M4B exporter that captures audio from an isolated instance of ElevenReader's
+ * normal playback stream. It never calls the native offline-download or offline-conversion pipeline.
  */
 public final class OfflineAudioExportBridge {
     public interface ExportProgressListener {
@@ -101,6 +99,9 @@ public final class OfflineAudioExportBridge {
     private static final String PREF_AUTO_EXPORT = "auto_export_enabled";
     private static final String PREF_REQUEST_PATH = "request_path";
     private static final String PREF_WORK_NAME = "work_name";
+    private static final String PREF_LAST_OUTPUT_URI = "last_output_uri";
+    private static final String PREF_LAST_OUTPUT_TITLE = "last_output_title";
+    private static final String PREF_LAST_OUTPUT_TIME = "last_output_time";
     private static final class ExportSelection {
         final Set<Integer> chapters;
         final String key;
@@ -583,6 +584,14 @@ public final class OfflineAudioExportBridge {
                 && readId.equals(pausedReadId) && voiceId.equals(pausedVoiceId);
     }
 
+    private static void clearPendingExport(Context context, File requestFile) {
+        if (context == null || requestFile == null) return;
+        SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String savedPath = preferences.getString(PREF_REQUEST_PATH, null);
+        if (savedPath == null || !savedPath.equals(requestFile.getAbsolutePath())) return;
+        clearPendingExport(context);
+    }
+
     private static void clearPendingExport(Context context) {
         autoExportPending = false;
         autoExportReadId = null;
@@ -669,7 +678,7 @@ public final class OfflineAudioExportBridge {
     }
 
     private static String workNameFor(String readId, String selectionKey) {
-        return "elevenreader-m4b-" + safeBookName(readId) + "-" + safeBookName(selectionKey);
+        return "elevenreader-m4b-export";
     }
 
     private static void enqueueExportWork(Context context, File requestFile, String workName, boolean replace) {
@@ -694,7 +703,15 @@ public final class OfflineAudioExportBridge {
         return streamingServiceRef != null;
     }
 
-        public static void markExportPaused(Context context, String readId, String voiceId) {
+        public static void markExportPaused(Context context, File requestFile, String readId, String voiceId) {
+        if (context == null || requestFile == null) return;
+        SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String savedPath = preferences.getString(PREF_REQUEST_PATH, null);
+        if (savedPath == null || !savedPath.equals(requestFile.getAbsolutePath())) return;
+        markExportPaused(context, readId, voiceId);
+    }
+
+    public static void markExportPaused(Context context, String readId, String voiceId) {
         if (context == null) return;
         SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         if (readId == null) readId = preferences.getString(PREF_READ_ID, null);
@@ -760,8 +777,12 @@ public final class OfflineAudioExportBridge {
         if (downloadsUri == null) {
             throw new IOException("M4B assembly completed, but Android could not save it to Downloads. The private checkpoint was kept for retry.");
         }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putString(PREF_LAST_OUTPUT_URI, downloadsUri.toString())
+                .putString(PREF_LAST_OUTPUT_TITLE, title)
+                .putLong(PREF_LAST_OUTPUT_TIME, System.currentTimeMillis()).apply();
         cleanupPrivateWorkspace(chapterDirectory, m4b);
-        clearPendingExport(context);
+        clearPendingExport(context, requestFile);
         requestFile.delete();
         return downloadsUri;
     }
@@ -1296,6 +1317,12 @@ public final class OfflineAudioExportBridge {
                 output.getFD().sync();
             }
             String workName = workNameFor(readId, selectionKey);
+            SharedPreferences previousPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String previousWorkName = previousPreferences.getString(PREF_WORK_NAME, null);
+            if (previousWorkName != null && !previousWorkName.equals(workName)) {
+                try { WorkManager.getInstance(activity.getApplicationContext()).cancelUniqueWork(previousWorkName); }
+                catch (Throwable ignored) {}
+            }
             persistPendingExport(activity, readId, voiceId);
             activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                     .putString(PREF_REQUEST_PATH, requestFile.getAbsolutePath())
