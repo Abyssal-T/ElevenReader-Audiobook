@@ -274,6 +274,19 @@ public final class OfflineAudioExportBridge {
     private static Object createSilentSoundscapeIntentProvider(Object original)
             throws ReflectiveOperationException {
         ClassLoader loader = original.getClass().getClassLoader();
+        Class<?> layersType = Class.forName(
+                "io.elevenlabs.domain.model.smartsoundscape.SoundscapeLayers", false, loader);
+        Constructor<?> layersConstructor = layersType.getDeclaredConstructor(
+                boolean.class, boolean.class, boolean.class);
+        layersConstructor.setAccessible(true);
+        Object disabledLayers = layersConstructor.newInstance(false, false, false);
+
+        Class<?> intentType = Class.forName(
+                "io.elevenlabs.domain.model.smartsoundscape.SoundscapeIntent", false, loader);
+        Constructor<?> intentConstructor = intentType.getDeclaredConstructor(boolean.class, layersType);
+        intentConstructor.setAccessible(true);
+        Object disabledIntent = intentConstructor.newInstance(false, disabledLayers);
+
         Class<?> intentProviderType = Class.forName(
                 "io.elevenlabs.domain.services.player.SoundscapeIntentProvider", false, loader);
         Object silentIntentProvider = java.lang.reflect.Proxy.newProxyInstance(
@@ -281,6 +294,7 @@ public final class OfflineAudioExportBridge {
                     if ("toString".equals(method.getName())) return "SilentSoundscapeIntentProvider";
                     if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
                     if ("equals".equals(method.getName())) return args != null && args.length > 0 && proxy == args[0];
+                    if ("soundscapeIntent".equals(method.getName())) return disabledIntent;
                     return defaultProxyValue(method.getReturnType());
                 });
         Field providerField = findField(original.getClass(), "soundscapeIntentProvider");
