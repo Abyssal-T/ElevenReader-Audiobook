@@ -1,0 +1,82 @@
+import unittest
+from pathlib import Path
+
+
+def method_body(source: str, signature: str) -> str:
+    start = source.find(signature)
+    if start < 0:
+        raise AssertionError(f"Method not found: {signature}")
+    opening = source.find("{", start)
+    if opening < 0:
+        raise AssertionError(f"Method body not found: {signature}")
+    depth = 0
+    for index in range(opening, len(source)):
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start:index + 1]
+    raise AssertionError(f"Unclosed method: {signature}")
+
+
+class PlaybackExportArchitectureContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        root = Path(__file__).resolve().parents[1]
+        extension = root / "extensions/extension/src/main/java/app/elevenreader/extension"
+        cls.bridge = (extension / "OfflineAudioExportBridge.java").read_text(encoding="utf-8")
+        cls.worker = (extension / "PlaybackExportWorker.java").read_text(encoding="utf-8")
+        cls.patch = (root / "patches/src/main/kotlin/app/elevenreader/patches/OfflineAudioExportPatch.kt").read_text(encoding="utf-8")
+
+    def test_active_export_never_uses_native_offline_pipeline(self):
+        for signature in (
+            "public static Object dispatchDownloadAction(",
+            "private static void beginExport(Activity activity, ExportSelection selection, boolean previewBeforeAssembly)",
+            "public static Uri runExportRequest(",
+            "private static File exportPlaybackBook(",
+            "private static void captureAndExportRange(",
+        ):
+            body = method_body(self.bridge, signature)
+            for forbidden in ("OfflineReadsService", "downloadAllChapters", "OfflineChapterAudioCollector",
+                              "offlineConversion", "offline_conversion"):
+                self.assertNotIn(forbidden, body, f"{signature} must stay on normal playback")
+
+    def test_player_download_actions_route_to_exporter(self):
+        body = method_body(self.bridge, "public static Object dispatchDownloadAction(")
+        self.assertIn("beginExport", body)
+        self.assertIn("cancelExport", body)
+        self.assertIn("invokeOriginalCallback", body)
+        self.assertIn("RETRY_DOWNLOAD", body)
+        self.assertIn("CANCEL_DOWNLOAD", body)
+
+    def test_normal_playback_stream_is_the_audio_source(self):
+        self.assertIn("WssStreamingSessionChunkEmitFingerprint", self.patch)
+        self.assertIn("captureEnrichedAudioChunk", self.patch)
+        self.assertIn("ReadsStreamingService", self.bridge)
+        self.assertIn("streamingServiceRef", self.bridge)
+
+    def test_background_capture_is_silent_and_recoverable(self):
+        clone = method_body(self.bridge, "private static Object cloneStreamingService(")
+        resolver = method_body(self.bridge, "public static boolean ensurePlaybackServiceAvailable(")
+        self.assertIn("createSilentSoundscapeIntentProvider", clone)
+        self.assertIn("createNoOpDependencyProvider", clone)
+        self.assertIn("generatedComponent", resolver)
+        self.assertIn("readsStreamingServiceProvider", resolver)
+        self.assertIn("ensurePlaybackServiceAvailable", self.worker)
+        self.assertIn("postCompletionNotification", self.worker)
+        self.assertIn("Result.retry()", self.worker)
+
+    def test_chapters_are_checkpointed_incrementally(self):
+        capture = method_body(self.bridge, "private static void captureAndExportRange(")
+        self.assertIn("exportChapter", capture)
+        self.assertIn("writeChapterSidecar", capture)
+        self.assertIn("pruneChunksBefore", capture)
+        self.assertIn("onRangeStarted", capture)
+        export = method_body(self.bridge, "private static File exportPlaybackBook(")
+        self.assertIn("captureAndExportRange", export)
+        self.assertIn("verifyExistingChapter", export)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

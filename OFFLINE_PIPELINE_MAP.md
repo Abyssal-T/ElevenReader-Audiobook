@@ -12,7 +12,7 @@ Account/settings exporter row or player Download action
             -> PlaybackExportWorker
                  -> clone ElevenReader ReadsStreamingService
                  -> ReadsStreamingService.open(readId, characterOffset, voiceId)
-                      -> normal WSS playback generation
+                      -> normal WSS playback generation (disabled SoundscapeIntent + no-op SoundscapeFrameSink)
                            -> WssStreamingSession EnrichedAudioChunk emission
                                 -> capture MP3 payload + alignment
                                 -> save chunk checkpoint
