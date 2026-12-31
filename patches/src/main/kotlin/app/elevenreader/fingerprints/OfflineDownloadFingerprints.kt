@@ -131,3 +131,51 @@ internal object TextStreamServiceStreamAttemptFingerprint : Fingerprint(
         "Lio/elevenlabs/data/services/TextStreamServiceImpl$PageProgress;", "Ljz1;"
     )
 )
+
+/** Audio event created by the normal WebSocket decoder after Base64 decoding. */
+internal object TextStreamEventAudioConstructorFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/domain/services/TextStreamEvent$Audio;",
+    name = "<init>",
+    returnType = "V",
+    parameters = listOf("[B", "Ljava/lang/String;", "Z")
+)
+
+/** Response identity fields read by the normal WebSocket decoder. */
+internal object StreamTextResponseGetReadIdFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/data/services/StreamTextResponse;",
+    name = "getReadId",
+    returnType = "Ljava/lang/String;",
+    parameters = listOf()
+)
+internal object StreamTextResponseGetStreamIdFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/data/services/StreamTextResponse;",
+    name = "getStreamId",
+    returnType = "Ljava/lang/String;",
+    parameters = listOf()
+)
+internal object StreamTextResponseGetMessageFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/data/services/StreamTextResponse;",
+    name = "getMessage",
+    returnType = "Ljava/lang/String;",
+    parameters = listOf()
+)
+
+/** Per-message alignment DTO decoded alongside audio. */
+internal object StreamTextAlignmentDtoGetCharsFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/data/services/StreamTextAlignmentDto;",
+    name = "getChars",
+    returnType = "Ljava/util/List;",
+    parameters = listOf()
+)
+internal object StreamTextAlignmentDtoGetCharStartTimesMsFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/data/services/StreamTextAlignmentDto;",
+    name = "getCharStartTimesMs",
+    returnType = "Ljava/util/List;",
+    parameters = listOf()
+)
+internal object StreamTextAlignmentDtoGetCharDurationsMsFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/data/services/StreamTextAlignmentDto;",
+    name = "getCharDurationsMs",
+    returnType = "Ljava/util/List;",
+    parameters = listOf()
+)
