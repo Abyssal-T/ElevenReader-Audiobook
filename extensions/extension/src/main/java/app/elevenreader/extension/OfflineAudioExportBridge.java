@@ -158,6 +158,7 @@ public final class OfflineAudioExportBridge {
                     if (detail.length() > 240) detail = detail.substring(0, 240);
                     CrashLogProvider.recordEvent("work_manager_initialization_failed="
                             + failure.getClass().getName() + ": " + detail);
+                    CrashLogProvider.recordException("WorkManager initialization failure", failure);
                     Log.e("ElevenReaderExport", "WorkManager initialization failed: "
                             + failure.getClass().getName() + ": " + detail, failure);
                     throw new IllegalStateException("Could not initialize export scheduling: "
