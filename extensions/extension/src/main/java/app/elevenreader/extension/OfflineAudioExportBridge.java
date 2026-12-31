@@ -196,6 +196,7 @@ public final class OfflineAudioExportBridge {
     /** Forwards normal actions, offers one-tap download-and-export, and intercepts removal. */
     public static Object dispatchDownloadAction(Object callback, Object action) {
         String actionName = action == null ? "" : action.toString();
+        CrashLogProvider.recordEvent("download_action_received=" + actionName);
         Activity activity = getCurrentActivity();
         Object unit = unitValue();
 
@@ -219,17 +220,27 @@ public final class OfflineAudioExportBridge {
         if (activity.isFinishing()) return;
         new AlertDialog.Builder(activity)
                 .setTitle("Download audiobook")
-                .setMessage("Use ElevenReader's normal offline download for every chapter, then automatically export the selected voice when it is ready.")
+                .setMessage("ElevenReader will perform its normal offline download. The patch will only export audio after ElevenReader reports that the download is ready. Your account's download eligibility and monthly limits still apply.")
                 .setPositiveButton("Download & export", (dialog, which) -> {
-                    persistPendingExport(activity, readIdOf(currentReadMeta), lastUsedVoiceIdOf(currentReadMeta));
+                    Object meta = currentReadMeta;
+                    String readId = readIdOf(meta);
+                    String voiceId = voiceIdOf(meta);
+                    CrashLogProvider.recordEvent("download_and_export_selected readId=" + safeLogValue(readId));
+                    if (readId == null || voiceId == null) {
+                        new AlertDialog.Builder(activity).setTitle("Download unavailable")
+                                .setMessage("ElevenReader has not provided a book or voice identifier yet. Reopen the player and try again.")
+                                .setPositiveButton("OK", null).show();
+                        return;
+                    }
+                    persistPendingExport(activity, readId, voiceId);
                     invokeOriginalCallback(callback, downloadAction);
-                    tryAutoExport(activity);
                 })
                 .setNeutralButton("Download only", (dialog, which) -> {
                     clearPendingExport(activity);
+                    CrashLogProvider.recordEvent("download_only_selected");
                     invokeOriginalCallback(callback, downloadAction);
                 })
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton("Debug / crash log", (dialog, which) -> showDiagnostics(activity))
                 .show();
     }
 
@@ -241,6 +252,7 @@ public final class OfflineAudioExportBridge {
                         "Export / resume chapter archive",
                         "View export progress",
                         "Remove offline download",
+                        "Debug / crash log",
                         "Cancel"
                 }, (dialog, which) -> {
                     if (which == 0) {
@@ -257,6 +269,8 @@ public final class OfflineAudioExportBridge {
                                 })
                                 .setNegativeButton("Cancel", null)
                                 .show();
+                    } else if (which == 3) {
+                        showDiagnostics(activity);
                     }
                 }).show();
     }
@@ -368,6 +382,21 @@ public final class OfflineAudioExportBridge {
         }, "ElevenReader-Export-Status");
         verifier.setDaemon(true);
         verifier.start();
+    }
+
+    private static String safeLogValue(String value) {
+        if (value == null) return "null";
+        return value.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
+    private static void showDiagnostics(Activity activity) {
+        if (activity == null || activity.isFinishing()) return;
+        new AlertDialog.Builder(activity)
+                .setTitle("ElevenReader patch diagnostics")
+                .setMessage("The diagnostic log records patch events and uncaught crashes. It does not contain your account password or authentication tokens.")
+                .setPositiveButton("Share debug log", (dialog, which) -> CrashLogProvider.shareLog(activity))
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private static void beginExport(Activity activity) {
