@@ -1081,6 +1081,24 @@ public final class OfflineAudioExportBridge {
                         damaged = total - completed;
                     }
                 }
+                if (total == 0) {
+                    SharedPreferences requestPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                    String requestPath = requestPreferences.getString(PREF_REQUEST_PATH, null);
+                    if (requestPath != null && new File(requestPath).isFile()) {
+                        try {
+                            JSONObject request = new JSONObject(readUtf8(new File(requestPath)));
+                            JSONArray requestedChapters = request.optJSONArray("chapters");
+                            JSONArray selectedChapters = request.optJSONArray("selectedChapterIndices");
+                            total = selectedChapters != null && selectedChapters.length() > 0
+                                    ? selectedChapters.length()
+                                    : (requestedChapters == null ? 0 : requestedChapters.length());
+                        } catch (Throwable ignored) {}
+                    }
+                    if (bookDirectory != null) {
+                        completed = Math.max(completed, countVerifiedChapterSidecars(bookDirectory));
+                    }
+                    damaged = Math.max(0, total - completed);
+                }
             } catch (Throwable failure) {
                 warning = "The saved checkpoint could not be fully checked: "
                         + (failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage());

@@ -26,6 +26,10 @@ public final class PlaybackExportWorker extends Worker {
     private volatile AtomicBoolean cancelSignal;
     private long etaStartedAtMs;
     private int etaBaseCompleted;
+    private long rangeStartedAtMs;
+    private long rangeBaseCaptured;
+    private long rangeTotal;
+    private long lastRangeCaptured;
 
     public PlaybackExportWorker(Context context, WorkerParameters parameters) {
         super(context, parameters);
@@ -58,6 +62,9 @@ public final class PlaybackExportWorker extends Worker {
                         @Override public void onStage(String stage) {
                             updateForeground(stage, 0, 0);
                         }
+                        @Override public void onRangeProgress(long captured, long total) {
+                            updateRangeProgress(captured, total);
+                        }
                         @Override public void onAssemblyProgress(int percent) {
                             updateForeground("Assembling M4B " + percent + "%", percent, 100);
                         }
@@ -89,6 +96,25 @@ public final class PlaybackExportWorker extends Worker {
         AtomicBoolean current = cancelSignal;
         if (current != null) current.set(true);
         super.onStopped();
+    }
+
+    private void updateRangeProgress(long captured, long total) {
+        long now = System.currentTimeMillis();
+        if (rangeStartedAtMs == 0L || total != rangeTotal || captured < lastRangeCaptured) {
+            rangeStartedAtMs = now;
+            rangeBaseCaptured = captured;
+            rangeTotal = total;
+        }
+        long newlyCaptured = Math.max(0L, captured - rangeBaseCaptured);
+        String eta = "";
+        if (newlyCaptured > 0L && captured < total) {
+            long elapsed = Math.max(1L, now - rangeStartedAtMs);
+            long remaining = (elapsed / newlyCaptured) * (total - captured);
+            eta = " · ETA " + formatDuration(remaining);
+        }
+        int percent = total <= 0L ? 0 : (int) Math.min(100L, captured * 100L / total);
+        updateForeground("Generating playback audio " + percent + "%" + eta, percent, 100);
+        lastRangeCaptured = captured;
     }
 
     private void updateChapterProgress(int completed, int total) {
