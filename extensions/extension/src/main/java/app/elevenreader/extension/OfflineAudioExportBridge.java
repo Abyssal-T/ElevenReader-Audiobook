@@ -71,6 +71,7 @@ public final class OfflineAudioExportBridge {
         default void onStage(String stage) {}
         default void onAssemblyProgress(int percent) {}
         default void onCopyProgress(long copiedBytes, long totalBytes) {}
+        default void onRangeStarted(long totalCharacters) {}
         default void onRangeProgress(long capturedCharacters, long totalCharacters) {}
     }
     private interface CopyProgressListener {
@@ -353,6 +354,7 @@ public final class OfflineAudioExportBridge {
             long lastReportedPosition = Long.MIN_VALUE;
             long lastReportAt = 0L;
             long started = System.currentTimeMillis();
+            if (progressListener != null) progressListener.onRangeStarted(endPosition - startPosition);
             while (chapterCursor < chapters.size()) {
                 if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
                 Throwable captureFailure;
@@ -532,7 +534,7 @@ public final class OfflineAudioExportBridge {
         }
     }
 
-    private static void resumePendingExport(Activity activity) {
+        private static void resumePendingExport(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
@@ -541,16 +543,33 @@ public final class OfflineAudioExportBridge {
             beginExport(activity, null, false);
             return;
         }
-        preferences.edit().putBoolean(PREF_PAUSED, false)
-                .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).apply();
-        try {
-            enqueueExportWork(activity.getApplicationContext(), new File(requestPath), workName, true);
-            Toast.makeText(activity, "Resuming from verified chapter checkpoints.", Toast.LENGTH_LONG).show();
-        } catch (Throwable failure) {
-            new AlertDialog.Builder(activity).setTitle("Could not resume export")
-                    .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
-                    .setPositiveButton("OK", null).show();
-        }
+        new Thread(() -> {
+            try {
+                List<WorkInfo> infos = WorkManager.getInstance(activity.getApplicationContext())
+                        .getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS);
+                if (infos != null) {
+                    for (WorkInfo info : infos) {
+                        if (info.getState() == WorkInfo.State.RUNNING) {
+                            activity.runOnUiThread(() -> Toast.makeText(activity,
+                                    "The audiobook export is already running.", Toast.LENGTH_SHORT).show());
+                            return;
+                        }
+                    }
+                }
+                preferences.edit().putBoolean(PREF_PAUSED, false)
+                        .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).apply();
+                enqueueExportWork(activity.getApplicationContext(), new File(requestPath), workName, true);
+                activity.runOnUiThread(() -> Toast.makeText(activity,
+                        "Resuming from verified chapter checkpoints.", Toast.LENGTH_LONG).show());
+            } catch (Throwable failure) {
+                activity.runOnUiThread(() -> {
+                    if (activity.isFinishing()) return;
+                    new AlertDialog.Builder(activity).setTitle("Could not resume export")
+                            .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
+                            .setPositiveButton("OK", null).show();
+                });
+            }
+        }, "ElevenReader-Export-Resume").start();
     }
 
     private static void persistPendingExport(Context context, String readId, String voiceId) {
@@ -1007,11 +1026,32 @@ public final class OfflineAudioExportBridge {
     }
 
     /** Hash verification is performed off the UI thread; large books may contain many gigabytes. */
-        private static void showExportStatus(Activity activity) {
+        private static void openLastExport(Activity activity) {
+        if (activity == null || activity.isFinishing()) return;
+        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String value = preferences.getString(PREF_LAST_OUTPUT_URI, null);
+        if (value == null || value.trim().isEmpty()) {
+            Toast.makeText(activity, "No completed M4B export is recorded yet.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(Uri.parse(value), "audio/mp4");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivity(Intent.createChooser(intent, "Open M4B audiobook"));
+        } catch (Throwable failure) {
+            Toast.makeText(activity, "Could not open the saved M4B. Find it in Downloads.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static void showExportStatus(Activity activity) {
+        if (activity == null || activity.isFinishing()) return;
         Object readMeta = currentReadMeta;
-        if (readMeta == null || activity.isFinishing()) return;
-        String readId = readIdOf(readMeta);
-        String voiceId = voiceIdOf(readMeta);
+        SharedPreferences initialPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String readId = readMeta == null ? null : readIdOf(readMeta);
+        String voiceId = readMeta == null ? null : voiceIdOf(readMeta);
+        if (readId == null) readId = initialPreferences.getString(PREF_READ_ID, null);
+        if (voiceId == null) voiceId = initialPreferences.getString(PREF_VOICE_ID, null);
         if (readId == null || voiceId == null) {
             new AlertDialog.Builder(activity).setTitle("Export progress")
                     .setMessage("Book or voice identity is not available yet.")
@@ -1032,6 +1072,7 @@ public final class OfflineAudioExportBridge {
             String warning = "";
             String workerState = "Not queued";
             String workerStage = "";
+            String workerError = "";
             try {
                 File outputRoot = new File(activity.getFilesDir(), "elevenreader-exports");
                 String prefix = safeBookName(readId) + "-" + safeBookName(voiceId) + "-playback";
@@ -1055,11 +1096,13 @@ public final class OfflineAudioExportBridge {
                             WorkInfo info = infos.get(0);
                             workerState = info.getState().name();
                             workerStage = info.getProgress().getString("stage");
+                            workerError = info.getOutputData().getString("error");
                         }
                     } catch (Throwable ignored) {}
                 }
                 if (bookDirectory != null) {
-                    File manifestFile = new File(bookDirectory, "export-manifest.properties");
+                    cleanupStaleCaptureDirectories(bookDirectory);
+        File manifestFile = new File(bookDirectory, "export-manifest.properties");
                     if (manifestFile.isFile()) {
                         Properties manifest = new Properties();
                         try (FileInputStream input = new FileInputStream(manifestFile)) {
@@ -1134,6 +1177,7 @@ public final class OfflineAudioExportBridge {
             final String issue = warning;
             final String stateText = workerState;
             final String stageText = workerStage;
+            final String errorText = workerError;
             activity.runOnUiThread(() -> {
                 if (checking.isShowing()) checking.dismiss();
                 if (activity.isFinishing()) return;
@@ -1154,12 +1198,24 @@ public final class OfflineAudioExportBridge {
                         .append(streamingServiceRef == null ? "Not initialized — open the book in the player first." : "Available");
                 message.append("\nExport request: ").append(paused ? "Paused — waiting for your retry"
                         : pending ? "Pending / resumable" : "None");
+                message.append("\n\nBackground worker: ").append(stateText);
+                if (stageText != null && !stageText.isEmpty()) message.append(" — ").append(stageText);
+                if (errorText != null && !errorText.isEmpty()) message.append("\nLast worker error: ").append(errorText);
                 message.append("\n\nCompleted chapter files are rechecked with SHA-256 before they are reused.");
-                new AlertDialog.Builder(activity).setTitle("Export progress")
-                        .setMessage(message.toString())
-                        .setPositiveButton("Resume export", (dialog, which) -> resumePendingExport(activity))
-                        .setNeutralButton("Cancel export", (dialog, which) -> cancelExport(activity))
-                        .setNegativeButton("Close", null).show();
+                String lastOutputUri = preferences.getString(PREF_LAST_OUTPUT_URI, null);
+                String lastOutputTitle = preferences.getString(PREF_LAST_OUTPUT_TITLE, null);
+                if (lastOutputUri != null && !lastOutputUri.isEmpty()) {
+                    message.append("\n\nLast completed M4B: ")
+                            .append(lastOutputTitle == null || lastOutputTitle.isEmpty() ? "Audiobook" : lastOutputTitle);
+                }
+                AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle("Export progress")
+                        .setMessage(message.toString());
+                if (pending) builder.setPositiveButton("Resume export", (dialog, which) -> resumePendingExport(activity));
+                else if (lastOutputUri != null && !lastOutputUri.isEmpty()) {
+                    builder.setPositiveButton("Open last M4B", (dialog, which) -> openLastExport(activity));
+                } else builder.setPositiveButton("Start export", (dialog, which) -> beginExport(activity, null, false));
+                if (pending) builder.setNeutralButton("Cancel export", (dialog, which) -> cancelExport(activity));
+                builder.setNegativeButton("Close", null).show();
             });
         }, "ElevenReader-Export-Status");
         verifier.setDaemon(true);
@@ -1924,6 +1980,17 @@ public final class OfflineAudioExportBridge {
             } catch (Throwable ignored) {}
         }
         return verified;
+    }
+
+    private static void cleanupStaleCaptureDirectories(File bookDirectory) {
+        if (bookDirectory == null || !bookDirectory.isDirectory()) return;
+        File[] children = bookDirectory.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            if (child.isDirectory() && child.getName().startsWith("capture-range-")) {
+                deleteDirectoryTree(child);
+            }
+        }
     }
 
     private static ChapterResult verifyExistingChapter(File directory, Properties manifest, ChapterRow row)
