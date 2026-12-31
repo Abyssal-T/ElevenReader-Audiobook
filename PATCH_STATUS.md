@@ -33,7 +33,7 @@ DEX inspection established a more precise normal-generation path:
 - `TextStreamServiceImpl$streamAttempt$webSocket$1.onMessage(WebSocket, String)`
   decodes each server response;
 - the decoder constructs `TextStreamEvent.Audio(byte[], String, boolean)`
-  and separate `TextStreamEvent.Alignment` events;
+  and separate `TextStreamEvent.Alignment` events. Audio events carry MP3\n  bytes, stream ID, and an `isModerated` flag (not a final-chunk flag); a\n  separate `TextStreamEvent.Completed` event marks completion of a page stream;
 - response objects expose `readId` and `streamId`, and alignment DTOs expose
   character strings, character start times, and character durations.
 
