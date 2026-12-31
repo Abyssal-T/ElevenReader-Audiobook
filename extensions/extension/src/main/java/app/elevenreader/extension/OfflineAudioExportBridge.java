@@ -745,6 +745,8 @@ public final class OfflineAudioExportBridge {
                 String outputBase = safeBookName(bookTitle);
                 if (readId != null && !readId.trim().isEmpty()) outputBase += "-" + safeBookName(readId);
                 File m4b = new File(directory, outputBase + ".m4b");
+                final EtaTracker assemblyEta = new EtaTracker();
+                final long assemblyStarted = android.os.SystemClock.elapsedRealtime();
                 M4bAssembler.assemble(activity.getApplicationContext(), chapterDirectory, m4b,
                         new M4bAssembler.StageListener() {
                             @Override public void onStage(String stage) {
@@ -769,13 +771,15 @@ public final class OfflineAudioExportBridge {
                 activity.runOnUiThread(() -> {
                     if (progress.isShowing()) progress.setMessage("Saving verified M4B to Downloads…");
                 });
+                final EtaTracker copyEta = new EtaTracker();
+                final long copyStarted = android.os.SystemClock.elapsedRealtime();
                 Uri downloadsUri = copyToDownloads(activity, m4b, cancelRequested, (copied, total) ->
                         activity.runOnUiThread(() -> {
                             if (progress.isShowing() && total > 0) {
                                 int value = (int) Math.min(1000L, copied * 1000L / total);
                                 progress.setMax(1000);
                                 progress.setProgress(value);
-                                String remaining = eta.update(value, 1000, exportStarted);
+                                String remaining = copyEta.update(value, 1000, copyStarted);
                                 progress.setMessage("Saving M4B to Downloads: "
                                         + android.text.format.Formatter.formatFileSize(activity, copied)
                                         + " / " + android.text.format.Formatter.formatFileSize(activity, total)
