@@ -78,6 +78,8 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("PREF_HEARTBEAT, 0L", service)
         self.assertIn("isUserInitiatedExportActive", self.bridge)
         self.assertIn("getPendingJob(jobId)", self.bridge)
+        active = method_body(self.bridge, "private static boolean isUserInitiatedExportActive(")
+        self.assertIn("PREF_UIDT_CANCEL_REQUESTED", active)
 
     def test_worker_requires_foreground_execution_and_isolates_completion_notification(self):
         body = method_body(self.worker, "public Result doWork()")

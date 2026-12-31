@@ -924,7 +924,8 @@ public final class OfflineAudioExportBridge {
     private static boolean isUserInitiatedExportActive(Context context,
                                                                SharedPreferences preferences,
                                                                int jobId) {
-        if (context == null || preferences == null || jobId < 0) return false;
+        if (context == null || preferences == null || jobId < 0
+                || preferences.getBoolean(PREF_UIDT_CANCEL_REQUESTED, false)) return false;
         try {
             JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (scheduler != null && scheduler.getPendingJob(jobId) != null) return true;
