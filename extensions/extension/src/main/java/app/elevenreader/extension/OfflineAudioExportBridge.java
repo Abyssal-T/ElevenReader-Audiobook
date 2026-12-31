@@ -16,6 +16,7 @@ import android.provider.MediaStore;
 import android.content.Context;
 import android.util.Base64;
 import android.util.Log;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -50,6 +51,14 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Field;
 import java.lang.reflect.Constructor;
 import java.lang.ref.WeakReference;
+import java.util.concurrent.TimeUnit;
+import androidx.work.BackoffPolicy;
+import androidx.work.Constraints;
+import androidx.work.Data;
+import androidx.work.ExistingWorkPolicy;
+import androidx.work.NetworkType;
+import androidx.work.OneTimeWorkRequest;
+import androidx.work.WorkManager;
 
 /**
  * Runtime-side exporter for audio already saved by ElevenReader's own offline
@@ -60,6 +69,9 @@ import java.lang.ref.WeakReference;
 public final class OfflineAudioExportBridge {
     public interface ExportProgressListener {
         void onProgress(int completed, int total);
+        default void onStage(String stage) {}
+        default void onAssemblyProgress(int percent) {}
+        default void onCopyProgress(long copiedBytes, long totalBytes) {}
     }
     private interface CopyProgressListener {
         void onProgress(long copiedBytes, long totalBytes);
@@ -85,6 +97,8 @@ public final class OfflineAudioExportBridge {
     private static final String PREF_PAUSED_READ_ID = "paused_read_id";
     private static final String PREF_PAUSED_VOICE_ID = "paused_voice_id";
     private static final String PREF_AUTO_EXPORT = "auto_export_enabled";
+    private static final String PREF_REQUEST_PATH = "request_path";
+    private static final String PREF_WORK_NAME = "work_name";
     private static final class ExportSelection {
         final Set<Integer> chapters;
         final String key;
@@ -436,27 +450,14 @@ public final class OfflineAudioExportBridge {
         tryAutoExport(getCurrentActivity());
     }
 
-        private static void tryAutoExport(Activity activity) {
-        if (activity == null || activity.isFinishing() || autoExportRunning
-                || streamingServiceRef == null || currentReadMeta == null) return;
+            private static void tryAutoExport(Activity activity) {
+        if (activity == null || activity.isFinishing() || streamingServiceRef == null) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        if (!autoExportPending) {
-            autoExportPending = preferences.getBoolean(PREF_PENDING, false);
-            autoExportReadId = preferences.getString(PREF_READ_ID, null);
-            autoExportVoiceId = preferences.getString(PREF_VOICE_ID, null);
-        }
-        if (preferences.getBoolean(PREF_AUTO_EXPORT, true) && autoExportPending
-                && sameRead(autoExportReadId, currentReadMeta)) {
-            String actualVoiceId = voiceIdOf(currentReadMeta);
-            if (autoExportVoiceId != null && !autoExportVoiceId.equals(actualVoiceId)) {
-                clearPendingExport(activity);
-                new AlertDialog.Builder(activity).setTitle("Voice changed")
-                        .setMessage("The selected voice changed after this export was queued. Nothing was exported.")
-                        .setPositiveButton("OK", null).show();
-                return;
-            }
-            beginExport(activity, null, false);
-        }
+        if (!preferences.getBoolean(PREF_PENDING, false) || preferences.getBoolean(PREF_PAUSED, false)) return;
+        String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
+        String workName = preferences.getString(PREF_WORK_NAME, null);
+        if (requestPath == null || workName == null || !new File(requestPath).isFile()) return;
+        enqueueExportWork(activity.getApplicationContext(), new File(requestPath), workName, false);
     }
 
     private static void persistPendingExport(Context context, String readId, String voiceId) {
@@ -497,7 +498,8 @@ public final class OfflineAudioExportBridge {
         if (context != null) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                     .remove(PREF_PENDING).remove(PREF_READ_ID).remove(PREF_VOICE_ID).remove(PREF_PAUSED)
-                    .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).apply();
+                    .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID)
+                    .remove(PREF_REQUEST_PATH).remove(PREF_WORK_NAME).apply();
         }
     }
 
@@ -507,7 +509,147 @@ public final class OfflineAudioExportBridge {
         return invokeOriginalCallback(callback, action);
     }
 
-        private static void showExportChoices(Activity activity) {
+        private static JSONObject buildExportRequest(Object readMeta, ExportSelection selection)
+            throws IOException, JSONException {
+        try {
+            String readId = readIdOf(readMeta);
+            String title = (String) readMeta.getClass().getMethod("getTitle").invoke(readMeta);
+            String voiceId = lastUsedVoiceIdOf(readMeta);
+            boolean drm = ((Boolean) readMeta.getClass().getMethod("getUseDrm").invoke(readMeta)).booleanValue();
+            if (drm) throw new IOException("DRM-protected books cannot be exported.");
+            if (readId == null || readId.trim().isEmpty() || voiceId == null || voiceId.trim().isEmpty()) {
+                throw new IOException("A book ID and selected playback voice are required.");
+            }
+            Object chapterValue = readMeta.getClass().getMethod("getChapters").invoke(readMeta);
+            if (!(chapterValue instanceof List)) throw new IOException("ElevenReader chapter metadata is unavailable.");
+            JSONArray chapters = new JSONArray();
+            for (Object chapter : (List<?>) chapterValue) {
+                JSONObject row = new JSONObject();
+                row.put("index", ((Number) chapter.getClass().getMethod("getIndex").invoke(chapter)).intValue());
+                row.put("title", chapter.getClass().getMethod("getChapterName").invoke(chapter));
+                row.put("startingCharOffset", ((Number) chapter.getClass().getMethod("getStartingCharOffset").invoke(chapter)).longValue());
+                row.put("charCount", ((Number) chapter.getClass().getMethod("getCharCount").invoke(chapter)).longValue());
+                chapters.put(row);
+            }
+            JSONObject request = new JSONObject();
+            request.put("readId", readId);
+            request.put("voiceId", voiceId);
+            request.put("title", title == null ? "ElevenReader audiobook" : title);
+            request.put("author", stringGetter(readMeta, "getAuthor"));
+            request.put("narrator", listGetter(readMeta, "getNarrators"));
+            request.put("language", stringGetter(readMeta, "getLanguage"));
+            request.put("genre", listGetter(readMeta, "getGenre"));
+            request.put("publicationDate", stringGetter(readMeta, "getPublicationDate"));
+            request.put("description", stringGetter(readMeta, "getDescription"));
+            request.put("coverUrl", coverUrlOf(readMeta));
+            request.put("chapters", chapters);
+            request.put("selectionKey", selection == null ? "all" : selection.key);
+            JSONArray selected = new JSONArray();
+            if (selection != null && selection.chapters != null) {
+                List<Integer> ordered = new ArrayList<>(selection.chapters);
+                Collections.sort(ordered);
+                for (Integer index : ordered) selected.put(index);
+            }
+            request.put("selectedChapterIndices", selected);
+            return request;
+        } catch (IOException | JSONException failure) {
+            throw failure;
+        } catch (ReflectiveOperationException failure) {
+            throw new IOException("Could not read the selected book's export metadata.", failure);
+        }
+    }
+
+    private static String workNameFor(String readId, String selectionKey) {
+        return "elevenreader-m4b-" + safeBookName(readId) + "-" + safeBookName(selectionKey);
+    }
+
+    private static void enqueueExportWork(Context context, File requestFile, String workName, boolean replace) {
+        if (context == null || requestFile == null || !requestFile.isFile() || workName == null) return;
+        Data input = new Data.Builder()
+                .putString(PlaybackExportWorker.KEY_REQUEST_PATH, requestFile.getAbsolutePath())
+                .putString(PlaybackExportWorker.KEY_WORK_NAME, workName)
+                .build();
+        Constraints constraints = new Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build();
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(PlaybackExportWorker.class)
+                .setInputData(input)
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
+                .build();
+        WorkManager.getInstance(context).enqueueUniqueWork(workName,
+                replace ? ExistingWorkPolicy.REPLACE : ExistingWorkPolicy.KEEP, request);
+    }
+
+    public static boolean isPlaybackServiceAvailable() {
+        return streamingServiceRef != null;
+    }
+
+    public static void markExportPaused(Context context, String readId, String voiceId) {
+        if (context == null) return;
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(PREF_PAUSED, true)
+                .putString(PREF_PAUSED_READ_ID, readId)
+                .putString(PREF_PAUSED_VOICE_ID, voiceId)
+                .apply();
+    }
+
+    public static void cancelExport(Activity activity) {
+        if (activity == null) return;
+        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String workName = preferences.getString(PREF_WORK_NAME, null);
+        if (workName != null) WorkManager.getInstance(activity.getApplicationContext()).cancelUniqueWork(workName);
+        preferences.edit().putBoolean(PREF_PAUSED, true).apply();
+        Toast.makeText(activity, "Export cancellation requested. Completed chapter checkpoints are kept.", Toast.LENGTH_LONG).show();
+    }
+
+    public static Uri runExportRequest(Context context, File requestFile,
+                                       ExportProgressListener progressListener,
+                                       AtomicBoolean cancelSignal) throws IOException, JSONException {
+        if (context == null || requestFile == null || !requestFile.isFile()) {
+            throw new IOException("The saved export request is missing.");
+        }
+        JSONObject request = new JSONObject(readUtf8(requestFile));
+        String readId = request.getString("readId");
+        String voiceId = request.getString("voiceId");
+        String title = request.optString("title", "ElevenReader audiobook");
+        JSONArray chapters = request.getJSONArray("chapters");
+        JSONArray selectedValues = request.optJSONArray("selectedChapterIndices");
+        Set<Integer> selected = new HashSet<>();
+        if (selectedValues != null) {
+            for (int i = 0; i < selectedValues.length(); i++) selected.add(selectedValues.getInt(i));
+        }
+        ExportSelection selection = selected.isEmpty() ? null : new ExportSelection(selected, chapters.length());
+        File outputDirectory = new File(context.getFilesDir(), "elevenreader-exports");
+        File chapterDirectory = exportPlaybackBook(context, readId, voiceId, title,
+                request.optString("author", ""), request.optString("narrator", ""),
+                request.optString("language", ""), request.optString("genre", ""),
+                request.optString("publicationDate", ""), request.optString("description", ""),
+                request.optString("coverUrl", ""), chapters, outputDirectory,
+                progressListener, cancelSignal, selection);
+        if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
+        String outputBase = safeBookName(title) + "-" + safeBookName(readId) + "-" + safeBookName(voiceId);
+        File m4b = new File(outputDirectory, outputBase + ".m4b");
+        M4bAssembler.assemble(context, chapterDirectory, m4b, new M4bAssembler.StageListener() {
+            @Override public void onStage(String stage) {
+                if (progressListener != null) progressListener.onStage(stage);
+            }
+            @Override public void onProgress(int percent) {
+                if (progressListener != null) progressListener.onAssemblyProgress(percent);
+            }
+        }, cancelSignal == null ? () -> false : cancelSignal::get);
+        if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
+        Uri downloadsUri = copyToDownloads(context, m4b, cancelSignal == null ? new AtomicBoolean(false) : cancelSignal,
+                (copied, total) -> {
+                    if (progressListener != null) progressListener.onCopyProgress(copied, total);
+                });
+        if (downloadsUri != null) cleanupPrivateWorkspace(chapterDirectory, m4b);
+        clearPendingExport(context);
+        requestFile.delete();
+        return downloadsUri == null ? Uri.fromFile(m4b) : downloadsUri;
+    }
+
+    private static void showExportChoices(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
         new AlertDialog.Builder(activity)
                 .setTitle("Audiobook exporter")
@@ -841,6 +983,7 @@ public final class OfflineAudioExportBridge {
                 new AlertDialog.Builder(activity).setTitle("Export progress")
                         .setMessage(message.toString())
                         .setPositiveButton("Export / resume", (dialog, which) -> beginExport(activity))
+                        .setNeutralButton("Cancel export", (dialog, which) -> cancelExport(activity))
                         .setNegativeButton("Close", null).show();
             });
         }, "ElevenReader-Export-Status");
@@ -974,151 +1117,43 @@ public final class OfflineAudioExportBridge {
         beginExport(activity, selection, true);
     }
 
-    private static void beginExport(Activity activity, ExportSelection selection, boolean previewBeforeAssembly) {
-        if (autoExportRunning || activity.isFinishing()) return;
+        private static void beginExport(Activity activity, ExportSelection selection, boolean previewBeforeAssembly) {
+        if (activity == null || activity.isFinishing()) return;
         final Object readMetaForExport = currentReadMeta;
         if (readMetaForExport == null || !hasReadMetaShape(readMetaForExport)) {
             new AlertDialog.Builder(activity).setTitle("Export unavailable")
-                    .setMessage("Book information is not ready yet. Reopen the player and try again.")
+                    .setMessage("Book information is not ready yet. Open the book in ElevenReader's player and try again.")
                     .setPositiveButton("OK", null).show();
             return;
         }
-        // Persist manual as well as automatic export requests before starting work.
-        // If the process is killed or extraction fails, the request remains resumable.
-        persistPendingExport(activity, readIdOf(readMetaForExport), voiceIdOf(readMetaForExport));
-        autoExportRunning = true;
-        ProgressDialog progress = new ProgressDialog(activity);
-        progress.setTitle("Creating M4B audiobook");
-        progress.setMessage("Preparing chapter export…");
-        progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
-        progress.setMax(1);
-        progress.setProgress(0);
-        progress.setIndeterminate(false);
-        progress.setCancelable(false);
-        AtomicBoolean cancelRequested = new AtomicBoolean(false);
-        progress.setButton(DialogInterface.BUTTON_NEGATIVE, "Cancel",
-                (dialog, which) -> cancelRequested.set(true));
-        progress.show();
-        Thread worker = new Thread(() -> {
-            android.os.PowerManager.WakeLock wakeLock = null;
-            try {
-                android.os.PowerManager power =
-                        (android.os.PowerManager) activity.getSystemService(Context.POWER_SERVICE);
-                if (power != null) {
-                    wakeLock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,
-                            "ElevenReader:AudiobookExport");
-                    wakeLock.acquire(6L * 60L * 60L * 1000L);
-                }
-                File directory = new File(activity.getFilesDir(), "elevenreader-exports");
-                final long exportStarted = android.os.SystemClock.elapsedRealtime();
-                final EtaTracker eta = new EtaTracker();
-                File chapterDirectory = exportReadMeta(activity.getApplicationContext(), readMetaForExport, directory,
-                        (completed, total) -> activity.runOnUiThread(() -> {
-                            if (progress.isShowing()) {
-                                progress.setMax(Math.max(1, total));
-                                progress.setProgress(completed);
-                                String remaining = eta.update(completed, total, exportStarted);
-                                progress.setMessage(completed >= total
-                                        ? "Preparing on-device M4B assembly…"
-                                        : "Collecting chapters: " + completed + " / " + total
-                                                + (remaining.isEmpty() ? "" : "\nETA: " + remaining));
-                            }
-                        }), cancelRequested, selection);
-                if (previewBeforeAssembly && !awaitPreviewDecision(activity, chapterDirectory)) {
-                    throw new IOException("Export cancelled after chapter preview.");
-                }
-                String bookTitle = (String) readMetaForExport.getClass().getMethod("getTitle").invoke(readMetaForExport);
-                String readId = readIdOf(readMetaForExport);
-                String outputBase = safeBookName(bookTitle);
-                if (readId != null && !readId.trim().isEmpty()) outputBase += "-" + safeBookName(readId);
-                File m4b = new File(directory, outputBase + ".m4b");
-                final EtaTracker assemblyEta = new EtaTracker();
-                final long assemblyStarted = android.os.SystemClock.elapsedRealtime();
-                M4bAssembler.assemble(activity.getApplicationContext(), chapterDirectory, m4b,
-                        new M4bAssembler.StageListener() {
-                            @Override public void onStage(String stage) {
-                                activity.runOnUiThread(() -> {
-                                    if (progress.isShowing()) {
-                                        progress.setMessage(stage);
-                                    }
-                                });
-                            }
-                            @Override public void onProgress(int percent) {
-                                activity.runOnUiThread(() -> {
-                                    if (progress.isShowing()) {
-                                        progress.setMax(100);
-                                        progress.setProgress(percent);
-                                        String remaining = assemblyEta.update(percent, 100, assemblyStarted);
-                                        progress.setMessage("Assembling M4B: " + percent + "%"
-                                                + (remaining.isEmpty() ? "" : "\nETA: " + remaining));
-                                    }
-                                });
-                            }
-                        }, cancelRequested::get);
-                activity.runOnUiThread(() -> {
-                    if (progress.isShowing()) progress.setMessage("Saving verified M4B to Downloads…");
-                });
-                final EtaTracker copyEta = new EtaTracker();
-                final long copyStarted = android.os.SystemClock.elapsedRealtime();
-                Uri downloadsUri = copyToDownloads(activity, m4b, cancelRequested, (copied, total) ->
-                        activity.runOnUiThread(() -> {
-                            if (progress.isShowing() && total > 0) {
-                                int value = (int) Math.min(1000L, copied * 1000L / total);
-                                progress.setMax(1000);
-                                progress.setProgress(value);
-                                String remaining = copyEta.update(value, 1000, copyStarted);
-                                progress.setMessage("Saving M4B to Downloads: "
-                                        + android.text.format.Formatter.formatFileSize(activity, copied)
-                                        + " / " + android.text.format.Formatter.formatFileSize(activity, total)
-                                        + (remaining.isEmpty() ? "" : "\nETA: " + remaining));
-                            }
-                        }));
-                if (downloadsUri != null) cleanupPrivateWorkspace(chapterDirectory, m4b);
-                activity.runOnUiThread(() -> {
-                    autoExportRunning = false;
-                    clearPendingExport(activity);
-                    if (progress.isShowing()) progress.dismiss();
-                    if (downloadsUri != null) {
-                        Intent share = new Intent(Intent.ACTION_SEND);
-                        share.setType("audio/mp4");
-                        share.putExtra(Intent.EXTRA_STREAM, downloadsUri);
-                        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        activity.startActivity(Intent.createChooser(share, "Share M4B audiobook"));
-                    } else {
-                        new AlertDialog.Builder(activity).setTitle("M4B ready")
-                                .setMessage("Saved audiobook: " + m4b.getAbsolutePath())
-                                .setPositiveButton("OK", null).show();
-                    }
-                });
-            } catch (Throwable failure) {
-                final String failureMessage = failure.getMessage() == null
-                        ? failure.getClass().getSimpleName() : failure.getMessage();
-                activity.runOnUiThread(() -> {
-                    autoExportRunning = false;
-                    // Keep the pending book/voice checkpoint, but pause automatic retries.
-                    // The user can explicitly retry from the Downloaded action.
-                    activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-                            .putBoolean(PREF_PAUSED, true)
-                            .putString(PREF_PAUSED_READ_ID, readIdOf(readMetaForExport))
-                            .putString(PREF_PAUSED_VOICE_ID, voiceIdOf(readMetaForExport))
-                            .apply();
-                    if (progress.isShowing()) progress.dismiss();
-                    new AlertDialog.Builder(activity)
-                            .setTitle(cancelRequested.get() ? "Export cancelled" : "Export paused")
-                            .setMessage(cancelRequested.get()
-                                    ? "Verified chapter checkpoints were kept. Tap the Downloaded action to resume."
-                                    : failureMessage + "\n\nVerified chapter checkpoints were kept. You can retry without exporting completed chapters again.")
-                            .setPositiveButton("Retry", (dialog, which) -> beginExport(activity))
-                            .setNegativeButton("Later", null).show();
-                });
-            } finally {
-                if (wakeLock != null && wakeLock.isHeld()) {
-                    try { wakeLock.release(); } catch (Throwable ignored) {}
-                }
+        try {
+            JSONObject request = buildExportRequest(readMetaForExport, selection);
+            String readId = request.getString("readId");
+            String voiceId = request.getString("voiceId");
+            String selectionKey = request.optString("selectionKey", "all");
+            File requestDirectory = new File(activity.getFilesDir(), "elevenreader-export-requests");
+            if (!requestDirectory.isDirectory() && !requestDirectory.mkdirs()) {
+                throw new IOException("Could not create the persistent export request directory.");
             }
-        }, "ElevenReader-Audiobook-Export");
-        worker.setDaemon(true);
-        worker.start();
+            File requestFile = new File(requestDirectory, UUID.randomUUID().toString() + ".json");
+            byte[] bytes = request.toString().getBytes("UTF-8");
+            try (FileOutputStream output = new FileOutputStream(requestFile)) {
+                output.write(bytes);
+                output.getFD().sync();
+            }
+            String workName = workNameFor(readId, selectionKey);
+            persistPendingExport(activity, readId, voiceId);
+            activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                    .putString(PREF_REQUEST_PATH, requestFile.getAbsolutePath())
+                    .putString(PREF_WORK_NAME, workName)
+                    .apply();
+            enqueueExportWork(activity.getApplicationContext(), requestFile, workName, true);
+            Toast.makeText(activity, "M4B export started. Progress is shown in the notification.", Toast.LENGTH_LONG).show();
+        } catch (Throwable failure) {
+            new AlertDialog.Builder(activity).setTitle("Export could not start")
+                    .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
+                    .setPositiveButton("OK", null).show();
+        }
     }
 
     private static boolean awaitPreviewDecision(Activity activity, File chapterDirectory) throws IOException {

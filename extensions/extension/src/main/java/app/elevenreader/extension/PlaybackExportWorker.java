@@ -1,0 +1,115 @@
+package app.elevenreader.extension;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.Context;
+import android.net.Uri;
+import android.os.Build;
+
+import androidx.work.Data;
+import androidx.work.ForegroundInfo;
+import androidx.work.Worker;
+import androidx.work.WorkerParameters;
+
+import java.io.File;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** Durable foreground worker for the independent normal-playback M4B exporter. */
+public final class PlaybackExportWorker extends Worker {
+    public static final String KEY_REQUEST_PATH = "request_path";
+    public static final String KEY_WORK_NAME = "work_name";
+    private static final String CHANNEL_ID = "elevenreader_m4b_export";
+    private static final int NOTIFICATION_ID = 0x0e11;
+    private volatile AtomicBoolean cancelSignal;
+
+    public PlaybackExportWorker(Context context, WorkerParameters parameters) {
+        super(context, parameters);
+    }
+
+    @Override
+    public Result doWork() {
+        String path = getInputData().getString(KEY_REQUEST_PATH);
+        String workName = getInputData().getString(KEY_WORK_NAME);
+        if (path == null || path.trim().isEmpty()) {
+            return Result.failure(new Data.Builder().putString("error", "Missing export request path.").build());
+        }
+        if (!OfflineAudioExportBridge.isPlaybackServiceAvailable()) {
+            return Result.retry();
+        }
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        cancelSignal = cancelled;
+        try {
+            setForegroundAsync(foregroundInfo("Starting playback capture", 0, 0)).get(20, TimeUnit.SECONDS);
+            Uri output = OfflineAudioExportBridge.runExportRequest(
+                    getApplicationContext(), new File(path), new OfflineAudioExportBridge.ExportProgressListener() {
+                        @Override public void onProgress(int completed, int total) {
+                            updateForeground("Capturing chapters " + completed + " / " + total, completed, total);
+                        }
+                        @Override public void onStage(String stage) {
+                            updateForeground(stage, 0, 0);
+                        }
+                        @Override public void onAssemblyProgress(int percent) {
+                            updateForeground("Assembling M4B " + percent + "%", percent, 100);
+                        }
+                        @Override public void onCopyProgress(long copied, long total) {
+                            if (total > 0) {
+                                int percent = (int) Math.min(100L, copied * 100L / total);
+                                updateForeground("Saving M4B " + percent + "%", percent, 100);
+                            }
+                        }
+                    }, cancelled);
+            return Result.success(new Data.Builder().putString("output_uri", output == null ? "" : output.toString())
+                    .putString(KEY_WORK_NAME, workName == null ? "" : workName).build());
+        } catch (Throwable failure) {
+            if (isStopped() || cancelled.get()) return Result.failure();
+            String message = failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
+            if (message.contains("not initialized") || message.contains("not available yet")) {
+                return Result.retry();
+            }
+            OfflineAudioExportBridge.markExportPaused(getApplicationContext(),
+                    getInputData().getString("read_id"), getInputData().getString("voice_id"));
+            return Result.failure(new Data.Builder().putString("error", message).build());
+        } finally {
+            cancelSignal = null;
+        }
+    }
+
+    @Override
+    public void onStopped() {
+        AtomicBoolean current = cancelSignal;
+        if (current != null) current.set(true);
+        super.onStopped();
+    }
+
+    private void updateForeground(String text, int progress, int total) {
+        try {
+            setProgressAsync(new Data.Builder().putString("stage", text)
+                    .putInt("completed", progress).putInt("total", total).build());
+            setForegroundAsync(foregroundInfo(text, progress, total));
+        } catch (Throwable ignored) {
+            // WorkManager still owns the durable job if notification updates are unavailable.
+        }
+    }
+
+    private ForegroundInfo foregroundInfo(String text, int progress, int total) {
+        Context context = getApplicationContext();
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= 26 && manager != null) {
+            manager.createNotificationChannel(new NotificationChannel(
+                    CHANNEL_ID, "Audiobook export", NotificationManager.IMPORTANCE_LOW));
+        }
+        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(context, CHANNEL_ID) : new Notification.Builder(context);
+        builder.setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("Creating M4B audiobook")
+                .setContentText(text == null ? "Working…" : text)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_PROGRESS);
+        if (total > 0) builder.setProgress(total, Math.max(0, Math.min(progress, total)), false);
+        else builder.setProgress(0, 0, true);
+        return new ForegroundInfo(NOTIFICATION_ID, builder.build());
+    }
+}
