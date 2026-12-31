@@ -125,6 +125,33 @@ jobs:
           print(f"Verified {bundle_path} contains both required extension payloads.")
           PY
 
+      - name: Verify FFmpegKit native libraries are packaged with the patch
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import zipfile
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          patch_jar = Path(f"patches/build/libs/patches-{version}.jar")
+          if not patch_jar.is_file():
+              raise SystemExit(f"Patch JAR is missing: {patch_jar}")
+          with zipfile.ZipFile(patch_jar) as jar:
+              names = set(jar.namelist())
+              manifest_name = "native/ffmpeg-libs.txt"
+              if manifest_name not in names:
+                  raise SystemExit("Patch JAR does not contain the FFmpegKit native-library manifest.")
+              libraries = [line.strip() for line in jar.read(manifest_name).decode("utf-8").splitlines() if line.strip()]
+              if not libraries or not any(path.startswith("arm64-v8a/") for path in libraries):
+                  raise SystemExit("FFmpegKit AAR did not provide the required arm64-v8a libraries.")
+              missing = [f"native/{path}" for path in libraries if f"native/{path}" not in names]
+              if missing:
+                  raise SystemExit(f"Patch JAR is missing extracted FFmpegKit libraries: {missing}")
+          print(f"Verified {len(libraries)} FFmpegKit JNI libraries are packaged for the target APK.")
+          PY
+
       # Publish consumes this exact verified output; it never rebuilds the bundle.
       - name: Upload verified release payload
         uses: actions/upload-artifact@v4
