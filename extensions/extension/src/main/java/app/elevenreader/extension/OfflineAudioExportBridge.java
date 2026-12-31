@@ -324,18 +324,18 @@ public final class OfflineAudioExportBridge {
                 boolean pending = preferences.getBoolean(PREF_PENDING, false)
                         && readId.equals(preferences.getString(PREF_READ_ID, ""));
                 StringBuilder message = new StringBuilder();
-                if (!issue.isEmpty()) message.append(issue).append("\\n\\n");
+                if (!issue.isEmpty()) message.append(issue).append("\n\n");
                 if (chapters > 0) {
                     message.append("Verified chapters: ").append(verified).append(" / ").append(chapters)
-                            .append("\\nCheckpoint audio: ").append(android.text.format.Formatter.formatFileSize(activity, bytes))
-                            .append("\\nDamaged or missing checkpoints: ").append(Math.max(invalid, chapters - verified));
+                            .append("\nCheckpoint audio: ").append(android.text.format.Formatter.formatFileSize(activity, bytes))
+                            .append("\nDamaged or missing checkpoints: ").append(Math.max(invalid, chapters - verified));
                 } else {
                     message.append("No verified chapter checkpoints have been saved for this book and voice yet.");
                 }
-                message.append("\\n\\nOffline download: ").append(isOfflineReady(readMeta) ? "Ready" : "Not ready");
-                message.append("\\nExport request: ").append(paused ? "Paused — waiting for your retry"
+                message.append("\n\nOffline download: ").append(isOfflineReady(readMeta) ? "Ready" : "Not ready");
+                message.append("\nExport request: ").append(paused ? "Paused — waiting for your retry"
                         : pending ? "Pending" : "None");
-                message.append("\\n\\nCompleted chapter files are rechecked with SHA-256 before they are reused.");
+                message.append("\n\nCompleted chapter files are rechecked with SHA-256 before they are reused.");
                 new AlertDialog.Builder(activity).setTitle("Export progress")
                         .setMessage(message.toString())
                         .setPositiveButton("Export / resume", (dialog, which) -> beginExport(activity))
