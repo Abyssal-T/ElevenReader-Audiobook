@@ -245,12 +245,9 @@ public final class CrashLogProvider {
             uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
             if (uri == null) return null;
 
-            try (InputStream input = new FileInputStream(logFile);
-                 OutputStream output = resolver.openOutputStream(uri, "w")) {
+            try (OutputStream output = resolver.openOutputStream(uri, "w")) {
                 if (output == null) throw new IllegalStateException("Downloads provider returned no output stream.");
-                byte[] buffer = new byte[64 * 1024];
-                int count;
-                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                copyCompleteLogHistory(output);
                 output.flush();
             }
 
@@ -264,6 +261,25 @@ public final class CrashLogProvider {
                 try { resolver.delete(uri, null, null); } catch (Throwable ignored) {}
             }
             return null;
+        }
+    }
+
+    /** Copy rotated history oldest-first, followed by the current append-only log. */
+    private static void copyCompleteLogHistory(OutputStream output) throws java.io.IOException {
+        byte[] buffer = new byte[64 * 1024];
+        for (int i = MAX_LOG_BACKUPS; i >= 1; i--) {
+            File backup = new File(logFile.getParentFile(), logFile.getName() + "." + i);
+            if (!backup.isFile()) continue;
+            try (InputStream input = new FileInputStream(backup)) {
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            }
+        }
+        if (logFile != null && logFile.isFile()) {
+            try (InputStream input = new FileInputStream(logFile)) {
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            }
         }
     }
 
