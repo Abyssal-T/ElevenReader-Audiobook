@@ -26,7 +26,7 @@ private object ElevenReaderApplicationAttachBaseContextFingerprint : Fingerprint
             method.parameterTypes.size == 1 &&
             method.parameterTypes[0] == "Landroid/content/Context;" &&
             method.returnType == "V" &&
-            classDef == "Lcom/pairip/application/Application;"
+            classDef.type == "Lcom/pairip/application/Application;"
     },
 )
 
@@ -51,21 +51,10 @@ val offlineAudioExportPatch = patch(
             """
         )
 
-        PlayerActionsDownloadTileFingerprint.method.addInstructions(
-            0,
-            """
-                invoke-static { p1 }, $EXPORT_BRIDGE->setCurrentReadMeta(Ljava/lang/Object;)V
-            """
-        )
+        // TEMPORARILY DISABLED FOR STARTUP ISOLATION.
+        // The original exporter hooks assume specific Compose callback registers
+        // and can interfere with app startup. Re-enable after a clean launch and
+        // after validating these exact DEX signatures/register layouts.
 
-        PlayerActionsDownloadTileClickFingerprint.method.addInstructions(
-            0,
-            """
-                invoke-static { p0, p1 }, $EXPORT_BRIDGE->dispatchDownloadAction(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
-                move-result-object p0
-                check-cast p0, Ldefpackage/vta;
-                return-object p0
-            """
-        )
     }
 }
