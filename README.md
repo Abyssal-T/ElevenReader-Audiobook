@@ -20,9 +20,11 @@ The actual TTS model is not bundled in this patch. ElevenReader continues to gen
 
 ## Latest published bundle
 
-[Release v0.1.33](https://github.com/Abyssal-T/ElevenReader-Audiobook/releases/tag/v0.1.33)
+[Release v0.1.36](https://github.com/Abyssal-T/ElevenReader-Audiobook/releases/tag/v0.1.33)
 
-Download patches-0.1.33.mpp and import it with Morphe Manager. The bundle includes the FFmpegKit Java runtime and the matching Android native libraries; the patch injects the native libraries into the patched APK's ABI folders. It is a Morphe patch bundle, not a prepatched APK.
+Download patches-0.1.36.mpp and import it with Morphe Manager. The bundle includes the FFmpegKit Java runtime, matching Android native libraries, and third-party notices; the patch injects the native libraries into the patched APK's ABI folders. The finished M4B filename uses the book title and read ID. It is a Morphe patch bundle, not a prepatched APK.
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the bundled FFmpegKit attribution and license.
 
 ## Validation status
 
