@@ -377,10 +377,13 @@ def assemble_m4b(
                 command.extend(["-map", "0:a:0"])
                 if cover_path is not None:
                     command.extend(["-map", "2:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"])
-                command.extend([
-                    "-map_metadata", "1", "-map_chapters", "1",
-                    "-ac", "1", "-ar", "24000", "-c:a", "aac", "-b:a", bitrate,
-                ])
+                command.extend(["-map_metadata", "1", "-map_chapters", "1"])
+                # AAC inputs can be muxed into M4B without another lossy encode.
+                # Other codecs are normalized to broadly supported AAC-LC.
+                if stream_signature and stream_signature[0] == "aac":
+                    command.extend(["-c:a", "copy"])
+                else:
+                    command.extend(["-ac", "1", "-ar", "24000", "-c:a", "aac", "-b:a", bitrate])
                 language_tag = _normalize_language_tag(metadata.get("language", ""))
                 if language_tag:
                     command.extend(["-metadata:s:a:0", f"language={language_tag}"])
@@ -396,14 +399,27 @@ def assemble_m4b(
                     ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                     "-i", str(source_path), "-map", "0:a:0", "-c:a", "copy", "-f", "adts", str(source_aac),
                 ], timeout=1800)
-                _run([
+                source_rate = int(source_audio_stream["sample_rate"])
+                source_channels = int(source_audio_stream["channels"])
+                can_copy_generated_aac = (
+                    stream_signature is not None
+                    and stream_signature[0] == "aac"
+                    and stream_signature[1] == source_rate
+                    and stream_signature[2] == source_channels
+                )
+                generated_command = [
                     ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                     "-f", "concat", "-safe", "0", "-i", str(concat_file), "-map", "0:a:0",
-                    "-ac", str(int(source_audio_stream["channels"])),
-                    "-ar", str(int(source_audio_stream["sample_rate"])),
-                    "-c:a", "aac", "-profile:a", "aac_low", "-b:a", source_bitrate,
-                    "-f", "adts", str(generated_aac),
-                ], timeout=1800)
+                ]
+                if can_copy_generated_aac:
+                    generated_command.extend(["-c:a", "copy"])
+                else:
+                    generated_command.extend([
+                        "-ac", str(source_channels), "-ar", str(source_rate),
+                        "-c:a", "aac", "-profile:a", "aac_low", "-b:a", source_bitrate,
+                    ])
+                generated_command.extend(["-f", "adts", str(generated_aac)])
+                _run(generated_command, timeout=1800)
                 with combined_aac.open("wb") as combined:
                     for part in (source_aac, generated_aac):
                         with part.open("rb") as input_stream:
