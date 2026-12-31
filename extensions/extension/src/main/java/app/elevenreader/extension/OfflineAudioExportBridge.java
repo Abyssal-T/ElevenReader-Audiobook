@@ -285,7 +285,7 @@ public final class OfflineAudioExportBridge {
                     // resume or explicit Retry can continue from verified chapters.
                     if (progress.isShowing()) progress.dismiss();
                     new AlertDialog.Builder(activity).setTitle("Export paused")
-                            .setMessage(failureMessage + "\\n\\nCompleted chapter checkpoints have been kept. You can retry without exporting completed chapters again.")
+                            .setMessage(failureMessage + "\n\nCompleted chapter checkpoints have been kept. You can retry without exporting completed chapters again.")
                             .setPositiveButton("Retry", (dialog, which) -> beginExport(activity))
                             .setNegativeButton("Later", null).show();
                 });
