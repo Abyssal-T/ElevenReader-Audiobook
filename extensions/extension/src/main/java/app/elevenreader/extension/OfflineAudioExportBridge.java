@@ -140,7 +140,10 @@ public final class OfflineAudioExportBridge {
      */
     private static WorkManager getWorkManager(Context context) {
         if (context == null) throw new IllegalArgumentException("Application context is unavailable.");
-        Context appContext = context.getApplicationContext();
+        // The extension DEX retains WorkManager's library resource IDs, but Morphe merges
+        // DEX without merging AAR resources. Give WorkManager a context that safely handles
+        // its optional test-configuration boolean when that ID resolves to a host string.
+        Context appContext = new WorkManagerResourceContext(context.getApplicationContext());
         synchronized (WORK_MANAGER_INIT_LOCK) {
             if (!workManagerInitializationAttempted) {
                 try {
