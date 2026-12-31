@@ -952,7 +952,7 @@ public final class OfflineAudioExportBridge {
                 .append("\nPlanning estimate: about ").append(estimatedMinutes).append(" minutes of audio")
                 .append("\nEstimated M4B size at 96 kb/s: ")
                 .append(android.text.format.Formatter.formatFileSize(activity, estimatedBytes))
-                .append("\n\nPreview: this list is the exact chapter selection. Audio preview will be available after the selected native chapters are reconstructed.")
+                .append("\n\nPreview: this list is the exact chapter selection. Audio is captured in a separate silent session using ElevenReader’s normal playback stream. The exporter does not invoke native offline downloads or consume the monthly offline conversion quota.")
                 .append("\n\nPerformance: CPU-threaded AAC encoding with bounded memory. GPU acceleration is not applicable to this audio-only encode.");
         new AlertDialog.Builder(activity).setTitle("Export preview")
                 .setMessage(summary.toString())
@@ -1053,9 +1053,18 @@ public final class OfflineAudioExportBridge {
         if (readId == null) readId = initialPreferences.getString(PREF_READ_ID, null);
         if (voiceId == null) voiceId = initialPreferences.getString(PREF_VOICE_ID, null);
         if (readId == null || voiceId == null) {
-            new AlertDialog.Builder(activity).setTitle("Export progress")
-                    .setMessage("Book or voice identity is not available yet.")
-                    .setPositiveButton("OK", null).show();
+            String lastUri = initialPreferences.getString(PREF_LAST_OUTPUT_URI, null);
+            String lastTitle = initialPreferences.getString(PREF_LAST_OUTPUT_TITLE, "Audiobook");
+            if (lastUri != null && !lastUri.isEmpty()) {
+                new AlertDialog.Builder(activity).setTitle("Export progress")
+                        .setMessage("Last completed M4B: " + lastTitle)
+                        .setPositiveButton("Open last M4B", (dialog, which) -> openLastExport(activity))
+                        .setNegativeButton("Close", null).show();
+            } else {
+                new AlertDialog.Builder(activity).setTitle("Export progress")
+                        .setMessage("Open a book in ElevenReader to start or resume an export.")
+                        .setPositiveButton("OK", null).show();
+            }
             return;
         }
         ProgressDialog checking = new ProgressDialog(activity);
@@ -1142,6 +1151,7 @@ public final class OfflineAudioExportBridge {
                         }
                         int sidecarCount = countVerifiedChapterSidecars(bookDirectory);
                         completed = Math.max(completed, sidecarCount);
+                        verifiedBytes = Math.max(verifiedBytes, sumVerifiedChapterSidecarBytes(bookDirectory));
                         damaged = total - completed;
                     }
                 }
@@ -1160,6 +1170,7 @@ public final class OfflineAudioExportBridge {
                     }
                     if (bookDirectory != null) {
                         completed = Math.max(completed, countVerifiedChapterSidecars(bookDirectory));
+                        verifiedBytes = Math.max(verifiedBytes, sumVerifiedChapterSidecarBytes(bookDirectory));
                     }
                     damaged = Math.max(0, total - completed);
                 }
@@ -1262,6 +1273,7 @@ public final class OfflineAudioExportBridge {
                 icon.setText("♫");
                 icon.setTextSize(22f);
                 icon.setGravity(android.view.Gravity.CENTER);
+                icon.setTextColor(resolveThemeColor(activity, android.R.attr.textColorPrimary, android.graphics.Color.WHITE));
                 row.addView(icon, new android.widget.LinearLayout.LayoutParams(
                         (int) (42 * activity.getResources().getDisplayMetrics().density),
                         android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1271,11 +1283,11 @@ public final class OfflineAudioExportBridge {
                 android.widget.TextView title = new android.widget.TextView(activity);
                 title.setText("Audiobook exporter");
                 title.setTextSize(16f);
-                title.setTextColor(android.graphics.Color.WHITE);
+                title.setTextColor(resolveThemeColor(activity, android.R.attr.textColorPrimary, android.graphics.Color.WHITE));
                 android.widget.TextView subtitle = new android.widget.TextView(activity);
-                subtitle.setText("Generate an M4B from ElevenReader playback audio");
+                subtitle.setText("Silent normal-playback M4B export · no offline conversion quota");
                 subtitle.setTextSize(12f);
-                subtitle.setTextColor(android.graphics.Color.LTGRAY);
+                subtitle.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary, android.graphics.Color.LTGRAY));
                 labels.addView(title);
                 labels.addView(subtitle);
                 row.addView(labels, new android.widget.LinearLayout.LayoutParams(
@@ -1283,7 +1295,7 @@ public final class OfflineAudioExportBridge {
                 android.widget.TextView chevron = new android.widget.TextView(activity);
                 chevron.setText("›");
                 chevron.setTextSize(26f);
-                chevron.setTextColor(android.graphics.Color.LTGRAY);
+                chevron.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary, android.graphics.Color.LTGRAY));
                 row.addView(chevron);
 
                 row.setOnClickListener(v -> showExportChoices(activity));
@@ -1312,7 +1324,18 @@ public final class OfflineAudioExportBridge {
         });
     }
 
-        private static void showPatchSettings(Activity activity) {
+        private static int resolveThemeColor(Context context, int attribute, int fallback) {
+        try {
+            android.util.TypedValue value = new android.util.TypedValue();
+            if (context.getTheme().resolveAttribute(attribute, value, true)) {
+                if (value.resourceId != 0) return context.getResources().getColor(value.resourceId);
+                return value.data;
+            }
+        } catch (Throwable ignored) {}
+        return fallback;
+    }
+
+    private static void showPatchSettings(Activity activity) {
         showExportChoices(activity);
     }
 
@@ -1962,7 +1985,26 @@ public final class OfflineAudioExportBridge {
         return manifest;
     }
 
-        private static int countVerifiedChapterSidecars(File directory) {
+        private static long sumVerifiedChapterSidecarBytes(File directory) {
+        if (directory == null || !directory.isDirectory()) return 0L;
+        File[] files = directory.listFiles((parent, name) -> name.matches("chapter-[0-9]{5}\\.meta\\.json"));
+        if (files == null) return 0L;
+        long total = 0L;
+        for (File sidecar : files) {
+            try {
+                JSONObject json = new JSONObject(readUtf8(sidecar));
+                String fileName = json.getString("fileName");
+                long bytes = json.getLong("bytes");
+                String digest = json.getString("sha256");
+                File chapter = new File(directory, fileName);
+                if (fileName.equals(chapter.getName()) && bytes > 0 && chapter.isFile()
+                        && chapter.length() == bytes && digest.equals(sha256(chapter))) total += bytes;
+            } catch (Throwable ignored) {}
+        }
+        return total;
+    }
+
+    private static int countVerifiedChapterSidecars(File directory) {
         if (directory == null || !directory.isDirectory()) return 0;
         File[] files = directory.listFiles((parent, name) ->
                 name.matches("chapter-[0-9]{5}\\.meta\\.json"));

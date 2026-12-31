@@ -71,6 +71,13 @@ public final class PlaybackExportWorker extends Worker {
                             lastRangeCaptured = 0L;
                             updateForeground("Generating playback audio 0%", 0, 100);
                         }
+                        @Override public void onRangeStarted(long total) {
+                            rangeStartedAtMs = System.currentTimeMillis();
+                            rangeBaseCaptured = 0L;
+                            rangeTotal = total;
+                            lastRangeCaptured = 0L;
+                            updateForeground("Generating playback audio 0%", 0, 100);
+                        }
                         @Override public void onRangeProgress(long captured, long total) {
                             updateRangeProgress(captured, total);
                         }
