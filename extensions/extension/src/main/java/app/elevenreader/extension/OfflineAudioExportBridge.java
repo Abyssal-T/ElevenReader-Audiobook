@@ -147,8 +147,9 @@ public final class OfflineAudioExportBridge {
                     WorkManager.initialize(appContext, new Configuration.Builder().build());
                     CrashLogProvider.recordEvent("work_manager_initialized_on_demand");
                 } catch (IllegalStateException alreadyInitialized) {
-                    // Another host component may have initialized it first.
-                    getWorkManager(appContext);
+                    // Another host component may have initialized it first. Do not
+                    // recurse through this lazy initializer while holding the lock.
+                    WorkManager.getInstance(appContext);
                     CrashLogProvider.recordEvent("work_manager_already_initialized");
                 } catch (Throwable failure) {
                     CrashLogProvider.recordEvent("work_manager_initialization_failed="
