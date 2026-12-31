@@ -162,7 +162,7 @@ public final class M4bAssembler {
 
             checkCancelled(cancelSignal);
             notify(listener, "Verifying M4B audio and chapter navigation…");
-            String probeCommand = "-v error -show_entries format=duration:stream=codec_name,disposition:chapter=id,start_time,end_time:chapter_tags=title -of json "
+            String probeCommand = "-v error -show_entries format=duration:stream=codec_name:stream_disposition=attached_pic:chapter=id,start_time,end_time:chapter_tags=title -of json "
                     + quote(temporaryOutput.getAbsolutePath());
             com.arthenica.ffmpegkit.FFprobeSession probe = FFprobeKit.execute(probeCommand);
             if (!ReturnCode.isSuccess(probe.getReturnCode())) {
@@ -196,11 +196,17 @@ public final class M4bAssembler {
                 throw new IOException("Chapter navigation extends beyond the finished audiobook duration.");
             }
             if (cover != null) {
-                if (streams.length() < 2) throw new IOException("The requested cover art is missing from the M4B.");
-                JSONObject coverStream = streams.getJSONObject(1);
-                JSONObject disposition = coverStream.optJSONObject("disposition");
-                if (!"mjpeg".equalsIgnoreCase(coverStream.optString("codec_name"))
-                        || disposition == null || disposition.optInt("attached_pic", 0) != 1) {
+                boolean attachedCoverFound = false;
+                for (int i = 0; i < streams.length(); i++) {
+                    JSONObject candidate = streams.getJSONObject(i);
+                    JSONObject disposition = candidate.optJSONObject("disposition");
+                    if ("mjpeg".equalsIgnoreCase(candidate.optString("codec_name"))
+                            && disposition != null && disposition.optInt("attached_pic", 0) == 1) {
+                        attachedCoverFound = true;
+                        break;
+                    }
+                }
+                if (!attachedCoverFound) {
                     throw new IOException("The finished M4B cover art failed validation.");
                 }
             }
