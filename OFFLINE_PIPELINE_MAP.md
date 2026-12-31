@@ -227,52 +227,38 @@ The current patch deliberately preserves these native eligibility, paywall, and 
 
 The APK has explicit client handling for free-plan blocks, quota failures and a limit-reached screen, but the presence of those client methods does not establish whether the quota is enforced exclusively on the client or by the server. The API implementation and live responses must be checked. Removing a client screen or bypassing a local preflight cannot make a server reject disappear.
 
-## Current patch implementation
+## Exporter implementation boundary
 
-The current runtime path is:
+The exporter owns its complete job lifecycle. The player Download / Retry action is intercepted and routed to the patch-owned export request; Cancel is routed to the patch-owned worker. No native offline-read request is started or awaited.
 
+The active path is:
+
+```text
+Player Download / exporter settings
+  -> patch-owned request + chapter selection
+  -> unique WorkManager foreground job
+  -> clone the app-owned ReadsStreamingService
+  -> open a separately tagged normal playback stream
+  -> capture EnrichedAudioChunk audio + character alignment
+  -> verify and checkpoint chapter audio
+  -> assemble M4B with chapter markers, metadata and cover
+  -> save to Downloads and notify completion
 ```
-Player download action
-  -> ElevenReader's original offline TTS request
-  -> native conversion / status polling / chapter download
-  -> native offline read reaches READY
-  -> patch reads app-private audiodata-v1/{readId}/{voiceId} chunks
-  -> alignment-aware chapter reconstruction
-  -> schema-3 size/SHA-256/duration checkpoints
-  -> on-device FFmpegKit M4B assembly
-  -> FFprobe AAC/duration/chapter-count validation
-  -> copy verified .m4b to Downloads and share
-```
 
-The patch includes FFmpegKit's Java runtime and extracts its AAR JNI libraries into patch resources. At patch time it injects those libraries into the target APK's lib/<abi> folders, reusing an existing libc++_shared.so rather than replacing it. The published bundle is approximately 22 MB.
+The old `exportOfflineBook()` path, which read ElevenReader's `audiodata-v1` offline cache, has been removed. The obsolete automatic/manual mode that implied waiting for native offline downloads has also been removed. The native offline download implementation is not a dependency, prerequisite, fallback, or source of audio for this exporter.
 
-The assembler runs off the UI thread, reports FFmpeg statistics as progress, and supports cancellation during chapter processing, FFmpeg execution, and the final Downloads copy. Verified chapter checkpoints remain available for retry. It reads the chapter files directly; no intermediate full-book ZIP is created.
+## Reusable capabilities retained
 
-The current output is AAC-LC M4B (96 kb/s, mono, 24 kHz) with chapter navigation, available cover art, and book metadata. Chapter durations come from ElevenReader's character-alignment durations rather than a fixed MP3 frame-rate assumption.
+- **Book metadata and chapter selection:** read/voice identity, chapter titles and character offsets, individual chapter selection, and inclusive ranges.
+- **Normal playback streaming:** use the app-provided `ReadsStreamingService` and its standard authenticated generation flow in an isolated tagged session. This is the only audio-generation path.
+- **Audio plus alignment capture:** retain the generated audio and character timing together so chapter boundaries and durations can be reconstructed correctly.
+- **Durable chunk/chapter checkpoints:** atomic writes, SHA-256 verification, idempotent reuse, incomplete-stream detection, and restart recovery.
+- **Background job control:** unique WorkManager work, foreground progress notification, cancellation, retry, resume, and progress/ETA reporting.
+- **M4B assembly:** preserve source audio when possible, transcode only when required, and write chapter navigation, metadata, and cover art.
+- **Diagnostics and validation:** useful failure logs, format validation, integrity checks, and build/regression tests.
 
-CI has passed the Morphe bundle build, Android API checks, and worker/large-book regression tests. The bundle has not yet been installed and exercised on a physical device.
+## Explicitly excluded from the exporter
 
-## Replacement strategy for this patch
-
-1. Keep the native offline infrastructure as the source of truth: ElevenReader's own WorkManager scheduling, chapter status, conversion/poll/download flow, quota decisions, and errors remain unchanged.
-2. Wait for the native offline TTS read to reach READY. Read only the app-private generated-audio cache for the selected read and voice; do not request or download audio through a new patch-side API client.
-3. Reconstruct chapter files using native book/voice/chapter identity and character-alignment data. Persist chapter index/title, file, byte count, chunk count, SHA-256, and aligned duration in patch-owned schema-3 checkpoints.
-4. Keep native offline/paywall/error UI for ordinary downloads. Add M4B progress, cancellation, retry, and completion UI without suppressing native server errors.
-5. Assemble directly from verified chapter files with the on-device FFmpegKit runtime. Write chapter markers and metadata, attach available cover art, and verify the final M4B with FFprobe.
-6. Preserve completed chapter checkpoints on cancellation or interruption. The current export job is a patch-owned background thread; process-death recovery is by retrying from saved checkpoints when the app returns, not by replacing or extending the native WorkManager worker.
-7. Keep DRM/HLS media-audiobook handling separate and intact. Leave server quota/entitlement failures visible; do not fake success or suppress backend rejection.
-
-## Remaining runtime confirmations
-
-- Confirm on-device that the app-private audiodata-v1/{readId}/{voiceId} cache contains the expected generated MP3 chunk files after a native offline read reaches READY.
-- Confirm actual chapter chunk ordering, preroll behavior, and alignment ranges against a real exported book.
-- Verify FFmpegKit native-library loading in the patched APK on the target ABI.
-- Verify cancellation during chapter processing, FFmpeg execution, and Downloads copy; then retry without rebuilding completed chapter files.
-- Force-stop/restart during export and confirm the pending request resumes from persisted chapter checkpoints when the app returns.
-- Test real 3k–10k chapter books for storage, thermal, memory, and playback behavior; the CI worker fixture is not a substitute for device testing.
-- Verify quota/server rejection remains visible and unchanged.
-- The Account-screen Patch settings entry exposes a persistent Automatic/Manual M4B export mode. Automatic starts local assembly when the native server-backed offline TTS download reaches READY; Manual waits for the user to choose Create / resume M4B. Both modes use the same native server-backed generation and respect account eligibility and quota restrictions.
-
-## Scope guard
-
-This map documents the existing ElevenReader offline TTS pipeline and the patch-owned M4B export that consumes its completed local output. The patch does not replace the native downloader, remove entitlement/quota checks, or alter server requests. It does not extract or decrypt protected media-audiobook HLS/DRM content. Device-level verification is still required before claiming the end-to-end workflow works on a real installation.
+- Native offline-download workers, offline conversion/polling endpoints, offline cache reads, and native offline quota/paywall state.
+- Native offline download status as a condition for starting or completing an export.
+- DRM/HLS extraction or any attempt to bypass server-side access controls. Ordinary playback authentication and service entitlements still apply.

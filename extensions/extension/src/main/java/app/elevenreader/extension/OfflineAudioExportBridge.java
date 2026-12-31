@@ -97,7 +97,6 @@ public final class OfflineAudioExportBridge {
     private static final String PREF_PAUSED = "paused";
     private static final String PREF_PAUSED_READ_ID = "paused_read_id";
     private static final String PREF_PAUSED_VOICE_ID = "paused_voice_id";
-    private static final String PREF_AUTO_EXPORT = "auto_export_enabled";
     private static final String PREF_REQUEST_PATH = "request_path";
     private static final String PREF_WORK_NAME = "work_name";
     private static final String PREF_LAST_OUTPUT_URI = "last_output_uri";
@@ -1449,30 +1448,6 @@ public final class OfflineAudioExportBridge {
         showExportChoices(activity);
     }
 
-    private static void showExportModeDialog(Activity activity) {
-        if (activity == null || activity.isFinishing()) return;
-        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        boolean automatic = preferences.getBoolean(PREF_AUTO_EXPORT, true);
-        String[] modes = {
-                "Automatic — export when the native offline download is ready",
-                "Manual — export when I choose Create / resume M4B"
-        };
-        new AlertDialog.Builder(activity)
-                .setTitle("M4B export mode")
-                .setMessage("Both modes use ElevenReader's normal server-backed TTS download and respect its account and quota restrictions. Manual mode only controls when local M4B assembly starts; it does not generate audio or bypass quotas.")
-                .setSingleChoiceItems(modes, automatic ? 0 : 1, (dialog, which) -> {
-                    boolean enabled = which == 0;
-                    preferences.edit().putBoolean(PREF_AUTO_EXPORT, enabled).apply();
-                    dialog.dismiss();
-                    android.widget.Toast.makeText(activity,
-                            enabled ? "Automatic M4B export enabled" : "Manual M4B export enabled",
-                            android.widget.Toast.LENGTH_SHORT).show();
-                    if (enabled) tryAutoExport(activity);
-                })
-                .setNegativeButton("Close", null)
-                .show();
-    }
-
     private static void beginExport(Activity activity) {
         beginExport(activity, null, true);
     }
@@ -1928,156 +1903,8 @@ public final class OfflineAudioExportBridge {
         return bookDirectory;
     }
 
-    public static File exportOfflineBook(
-            Context context,
-            String readId,
-            String voiceId,
-            String bookTitle,
-            String author,
-            String narrator,
-            String language,
-            String genre,
-            String publicationDate,
-            String description,
-            String coverUrl,
-            JSONArray chapters,
-            File outputDirectory,
-            ExportProgressListener progressListener
-    ) throws IOException, JSONException {
-        return exportOfflineBook(context, readId, voiceId, bookTitle, author, narrator,
-                language, genre, publicationDate, description, coverUrl, chapters,
-                outputDirectory, progressListener, null, null);
-    }
-
-    private static File exportOfflineBook(
-            Context context,
-            String readId,
-            String voiceId,
-            String bookTitle,
-            String author,
-            String narrator,
-            String language,
-            String genre,
-            String publicationDate,
-            String description,
-            String coverUrl,
-            JSONArray chapters,
-            File outputDirectory,
-            ExportProgressListener progressListener,
-            AtomicBoolean cancelSignal,
-            ExportSelection selection
-    ) throws IOException, JSONException {
-        if (context == null) throw new IllegalArgumentException("Context is required.");
-        requireSafeSegment(readId, "readId");
-        requireSafeSegment(voiceId, "voiceId");
-        if (bookTitle == null || bookTitle.trim().isEmpty()) {
-            throw new IllegalArgumentException("Book title is required.");
-        }
-        if (chapters == null || chapters.length() < 1 || chapters.length() > MAX_CHAPTERS) {
-            throw new IllegalArgumentException("Invalid chapter list.");
-        }
-        if (outputDirectory == null) throw new IllegalArgumentException("Output directory is required.");
-        if (!outputDirectory.isDirectory() && !outputDirectory.mkdirs()) {
-            throw new IOException("Could not create export directory.");
-        }
-
-        if (!isSafePathSegment(readId) || !isSafePathSegment(voiceId)) {
-            throw new IOException("Invalid book or voice identifier.");
-        }
-        File filesDir = context.getFilesDir();
-        File cacheRoot = new File(filesDir, "audiodata-v1");
-        File cache = new File(new File(cacheRoot, readId), voiceId);
-        if (!cache.getCanonicalFile().toPath().startsWith(cacheRoot.getCanonicalFile().toPath())
-                || !cache.isDirectory()) {
-            throw new IOException("ElevenReader offline audio cache is unavailable.");
-        }
-
-        List<ChapterRow> rows = new ArrayList<>(chapters.length());
-        Set<Integer> indices = new HashSet<>();
-        for (int i = 0; i < chapters.length(); i++) {
-            JSONObject item = chapters.getJSONObject(i);
-            int index = item.getInt("index");
-            String title = item.optString("title", "Chapter " + (i + 1));
-            long start = item.getLong("startingCharOffset");
-            long length = item.getLong("charCount");
-            boolean ready = item.optBoolean("offlineReady", false);
-            boolean drm = item.optBoolean("drmProtected", false);
-            // ElevenReader model versions may expose either zero-based or one-based
-            // chapter ordinals. Normalize only a complete, contiguous sequence.
-            if (index < 0 || index > chapters.length() || !indices.add(index)) {
-                throw new IOException("Chapter indices must be unique and contiguous.");
-            }
-            if (!ready) throw new IOException("Chapter " + (i + 1) + " is not READY in ElevenReader.");
-            if (drm) throw new IOException("DRM-protected chapters cannot be exported.");
-            if (start < 0 || length <= 0 || start > Long.MAX_VALUE - length) {
-                throw new IOException("Chapter " + (i + 1) + " has an invalid text range.");
-            }
-            rows.add(new ChapterRow(index, title, start, start + length));
-        }
-        Collections.sort(rows, Comparator.comparingInt(row -> row.index));
-        int indexBase = rows.get(0).index;
-        if (indexBase != 0 && indexBase != 1) {
-            throw new IOException("Chapter numbering must begin at zero or one.");
-        }
-        for (int i = 0; i < rows.size(); i++) {
-            if (rows.get(i).index != i + indexBase) {
-                throw new IOException("Chapter list is not complete and contiguous.");
-            }
-        }
-        if (indexBase == 1) {
-            for (int i = 0; i < rows.size(); i++) {
-                ChapterRow row = rows.get(i);
-                rows.set(i, new ChapterRow(i, row.title, row.start, row.end));
-            }
-        }
-        if (selection != null && selection.chapters != null) {
-            List<ChapterRow> chosen = new ArrayList<>();
-            for (ChapterRow row : rows) if (selection.includes(row.index)) chosen.add(row);
-            if (chosen.isEmpty()) throw new IOException("Select at least one chapter to export.");
-            rows.clear();
-            for (int i = 0; i < chosen.size(); i++) {
-                ChapterRow row = chosen.get(i);
-                rows.add(new ChapterRow(i, row.title, row.start, row.end));
-            }
-        }
-
-        String selectionSuffix = selection == null || "all".equals(selection.key)
-                ? "" : "-sel-" + selection.key;
-        File bookDirectory = new File(outputDirectory,
-                safeBookName(readId) + "-" + safeBookName(voiceId) + selectionSuffix);
-        if (!bookDirectory.isDirectory() && !bookDirectory.mkdirs()) {
-            throw new IOException("Could not create the book checkpoint directory.");
-        }
-        List<ChunkFile> allChunks = listChunks(cache);
-        if (allChunks.isEmpty()) throw new IOException("No offline audio chunks were found for this book.");
-        File coverFile = downloadCover(context, coverUrl, bookDirectory);
-        File manifestFile = new File(bookDirectory, "export-manifest.properties");
-        Properties manifest = loadManifest(manifestFile, readId, voiceId, rows.size());
-        java.util.TreeMap<Integer, ChapterResult> completed = new java.util.TreeMap<>();
-
-        for (ChapterRow row : rows) {
-            if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
-            ChapterResult result = verifyExistingChapter(bookDirectory, manifest, row);
-            if (result == null) {
-                result = exportChapter(bookDirectory, row, allChunks, cancelSignal);
-            }
-            completed.put(row.index, result);
-            writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
-                    publicationDate, description, readId, voiceId, rows.size(), completed);
-            manifest = loadManifest(manifestFile, readId, voiceId, rows.size());
-            if (progressListener != null && (completed.size() % 10 == 0 || completed.size() == rows.size())) {
-                progressListener.onProgress(completed.size(), rows.size());
-            }
-        }
-
-        if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
-        if (completed.size() != rows.size()) {
-            throw new IOException("Not every chapter has a verified checkpoint.");
-        }
-        // Keep the original chapter checkpoints in place while FFmpeg reads them.
-        // This avoids creating and then re-extracting a second full-book ZIP copy.
-        return bookDirectory;
-    }
+    // Legacy offline-cache export implementation intentionally removed. All export requests
+    // are handled by exportPlaybackBook() and the isolated normal-playback streaming service.
 
     private static Properties loadManifest(File file, String readId, String voiceId, int total)
             throws IOException {
