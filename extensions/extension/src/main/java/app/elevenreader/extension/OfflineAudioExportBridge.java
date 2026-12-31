@@ -1568,21 +1568,19 @@ public final class OfflineAudioExportBridge {
         /** Adds the exporter as a normal settings row above the existing Compose settings content. */
     public static void showSettingsDiagnosticsEntry() {
         Activity activity = getCurrentActivity();
-        if (activity == null || activity.isFinishing()) return;
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         activity.runOnUiThread(() -> {
             try {
+                if (activity.isFinishing() || activity.isDestroyed()) return;
                 android.view.View content = activity.findViewById(android.R.id.content);
                 if (!(content instanceof android.view.ViewGroup)) return;
                 android.view.ViewGroup root = (android.view.ViewGroup) content;
                 final int entryId = 0x0e11d1a6;
                 if (root.findViewById(entryId) != null) return;
 
-                android.widget.LinearLayout page = new android.widget.LinearLayout(activity);
-                page.setOrientation(android.widget.LinearLayout.VERTICAL);
-                page.setLayoutParams(new android.view.ViewGroup.LayoutParams(
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT));
-
+                // Do not wrap, remove, or reparent the existing ComposeView. Detaching it
+                // while the account screen is composing disposes its composition and can
+                // crash the entire app. Add the native exporter entry as a sibling overlay.
                 android.widget.LinearLayout row = new android.widget.LinearLayout(activity);
                 row.setId(entryId);
                 row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
@@ -1594,6 +1592,7 @@ public final class OfflineAudioExportBridge {
                 row.setBackgroundResource(android.R.drawable.list_selector_background);
                 row.setClickable(true);
                 row.setFocusable(true);
+                row.setElevation(8 * activity.getResources().getDisplayMetrics().density);
 
                 android.widget.TextView icon = new android.widget.TextView(activity);
                 icon.setText("♫");
@@ -1623,26 +1622,15 @@ public final class OfflineAudioExportBridge {
                 chevron.setTextSize(26f);
                 chevron.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary, android.graphics.Color.LTGRAY));
                 row.addView(chevron);
-
                 row.setOnClickListener(v -> showExportChoices(activity));
-                page.addView(row, new android.widget.LinearLayout.LayoutParams(
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
 
-                java.util.ArrayList<android.view.View> oldChildren = new java.util.ArrayList<>();
-                for (int i = 0; i < root.getChildCount(); i++) oldChildren.add(root.getChildAt(i));
-                root.removeAllViews();
-                for (android.view.View child : oldChildren) {
-                    if (child.getId() == entryId) continue;
-                    android.view.ViewGroup.LayoutParams params =
-                            new android.widget.LinearLayout.LayoutParams(
-                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-                    page.addView(child, params);
-                }
-                root.addView(page, new android.widget.FrameLayout.LayoutParams(
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT));
-                CrashLogProvider.recordEvent("settings_export_row_attached");
+                android.widget.FrameLayout.LayoutParams params =
+                        new android.widget.FrameLayout.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                                android.view.Gravity.BOTTOM);
+                root.addView(row, params);
+                CrashLogProvider.recordEvent("settings_export_row_attached_as_overlay");
             } catch (Throwable failure) {
                 CrashLogProvider.recordException("settings_export_row_attach_failed", failure);
                 CrashLogProvider.recordEvent("settings_export_row_failed="
@@ -1652,7 +1640,7 @@ public final class OfflineAudioExportBridge {
         });
     }
 
-        private static int resolveThemeColor(Context context, int attribute, int fallback) {
+    private static int resolveThemeColor(Context context, int attribute, int fallback) {
         try {
             android.util.TypedValue value = new android.util.TypedValue();
             if (context.getTheme().resolveAttribute(attribute, value, true)) {
