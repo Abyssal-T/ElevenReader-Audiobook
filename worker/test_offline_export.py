@@ -211,7 +211,7 @@ class OfflineExportTests(unittest.TestCase):
                      "-show_data_hash", "sha256", "-of", "csv=p=0", str(path)],
                     check=True, capture_output=True, text=True,
                 )
-                return [line.strip() for line in probe.stdout.splitlines() if line.strip()]
+                return [line.split(",", 1)[0].strip() for line in probe.stdout.splitlines() if line.strip()]
             self.assertEqual(packet_hashes(aac), packet_hashes(output))
 
     def test_assembler_preserves_three_thousand_chapters(self):
