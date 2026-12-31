@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import tempfile
 import zipfile
+import stat
 
 from m4b_assembler import M4BAssemblyError, assemble_m4b
 
@@ -38,14 +39,26 @@ def read_properties(path: Path) -> dict[str, str]:
 
 def safe_extract(archive: Path, destination: Path) -> None:
     total = 0
+    seen_names: set[str] = set()
+    destination_root = destination.resolve()
     with zipfile.ZipFile(archive) as source:
         entries = source.infolist()
         if len(entries) > MAX_ARCHIVE_ENTRIES:
             raise M4BAssemblyError("Export archive contains too many files.")
         for entry in entries:
-            target = (destination / entry.filename).resolve()
-            if destination.resolve() not in target.parents and target != destination.resolve():
+            name = entry.filename
+            if not name or "\\" in name or name.startswith("/"):
                 raise M4BAssemblyError("Export archive contains an unsafe path.")
+            normalized = name.rstrip("/")
+            if normalized in seen_names:
+                raise M4BAssemblyError("Export archive contains duplicate paths.")
+            seen_names.add(normalized)
+            target = (destination / name).resolve()
+            if destination_root not in target.parents and target != destination_root:
+                raise M4BAssemblyError("Export archive contains an unsafe path.")
+            unix_mode = (entry.external_attr >> 16) & 0xFFFF
+            if stat.S_ISLNK(unix_mode):
+                raise M4BAssemblyError("Export archive contains a symbolic link.")
             if entry.is_dir():
                 target.mkdir(parents=True, exist_ok=True)
                 continue
@@ -53,12 +66,18 @@ def safe_extract(archive: Path, destination: Path) -> None:
             if total > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
                 raise M4BAssemblyError("Export archive exceeds the 64 GiB safety limit.")
             target.parent.mkdir(parents=True, exist_ok=True)
-            with source.open(entry) as input_stream, target.open("wb") as output_stream:
+            copied = 0
+            with source.open(entry) as input_stream, target.open("xb") as output_stream:
                 while True:
                     chunk = input_stream.read(1024 * 1024)
                     if not chunk:
                         break
+                    copied += len(chunk)
+                    if copied > entry.file_size or copied > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                        raise M4BAssemblyError("Export archive entry exceeded its declared size.")
                     output_stream.write(chunk)
+            if copied != entry.file_size:
+                raise M4BAssemblyError("Export archive entry size does not match its directory record.")
 
 
 def assemble_archive(archive: Path, output: Path, bitrate: str = "128k") -> dict:

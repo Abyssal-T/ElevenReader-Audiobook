@@ -26,7 +26,8 @@ Target: ElevenReader 1.7.42 (version code 1796682227), package
 The repository includes a Morphe runtime extension and a player-action patch. The existing Download action now offers Download & export / Download only / Cancel. Download & export invokes ElevenReader's original offline downloader and waits for its READY state before automatically exporting. The pending request is persisted in app preferences and rechecked on player recomposition and activity resume, so it survives process restarts. Failed jobs now retain their chapter checkpoints and persist a paused state, preventing silent retry loops after a foreground resume; a user-initiated retry clears the pause and resumes verified chapters. The existing Downloaded action offers Export / Remove / Cancel. The extension reads the current `ReadMeta`, uses the selected offline voice ID, and collects the app-private cache into a checkpointed chapter archive. Each chapter checkpoint is SHA-256 verified and committed immediately; verified chapters are skipped on resume. The runtime collector uses the app's `chars` and `charDurationsMs` alignment arrays to trim chunks at chapter boundaries using the same 26.122 ms / 417-byte calculation found in ElevenReader's `sliceChunk` method. It refuses incomplete or non-contiguous character coverage. The Morphe bundle and extension DEX compile successfully. This patch has not yet been applied to the exact target APK or tested on-device. The targeted JADX extraction confirms the method signatures and UI action flow, but it does not include Smali. Coroutine bodies such as `startAllChapters` still failed JADX decompilation; DEX register layouts and runtime behavior remain unverified.
 
 The current fingerprints use exact class and method descriptors observed in
-JADX. They are signature-anchored candidates, not yet DEX-verified. Before
+JADX. They are signature-anchored candidates, not yet DEX-verified. A successful
+CI bundle build does not establish that the callback register layout is safe at runtime. Before
 shipping, apply the patch to the exact 1.7.42 APK and confirm that both methods
 match and that the injected instructions preserve the callback behavior.
 
@@ -64,6 +65,9 @@ These are signature-anchored candidate matches. They do not authorize injecting 
 4. Direct M4B assembly is not yet in the extension. The current extension writes
    a chapter archive; the Python/FFmpeg worker builds the chaptered AAC M4B, and
    `worker/termux-assemble.sh` provides a local Android/Termux conversion path.
+   Archive names include the voice ID to prevent exports for different voices
+   from overwriting one another. The assembler rejects duplicate archive paths,
+   backslash-based traversal, symlinks, and entry-size mismatches.
 5. Verify cover art, chapter metadata, and resumable temporary output on real
    ElevenReader audio.
 6. Build and apply the Morphe bundle to the exact 1.7.42 APK, then validate on device.

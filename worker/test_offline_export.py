@@ -109,6 +109,25 @@ class OfflineExportTests(unittest.TestCase):
             with self.assertRaises(M4BAssemblyError):
                 safe_extract(archive_path, root / "out")
 
+    def test_safe_extract_rejects_duplicate_paths(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive_path = root / "duplicate.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("chapter.mp3", b"first")
+                archive.writestr("chapter.mp3", b"second")
+            with self.assertRaisesRegex(M4BAssemblyError, "duplicate paths"):
+                safe_extract(archive_path, root / "out")
+
+    def test_safe_extract_rejects_windows_path_separators(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive_path = root / "windows-path.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("..\\escape.txt", b"unsafe")
+            with self.assertRaisesRegex(M4BAssemblyError, "unsafe path"):
+                safe_extract(archive_path, root / "out")
+
     def test_assembler_rejects_missing_chapter_even_when_count_matches(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

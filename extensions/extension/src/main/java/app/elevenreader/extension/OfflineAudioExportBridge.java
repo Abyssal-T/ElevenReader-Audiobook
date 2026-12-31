@@ -823,8 +823,10 @@ public final class OfflineAudioExportBridge {
         List<File> chapterFiles = new ArrayList<>(rows.size());
         for (ChapterResult result : completed.values()) chapterFiles.add(result.file);
 
+        // Keep exports from different voices separate; voice is part of checkpoint identity.
         File archive = new File(outputDirectory,
-                safeBookName(bookTitle) + "-" + safeBookName(readId) + ".elevenexport.zip");
+                safeBookName(bookTitle) + "-" + safeBookName(readId) + "-"
+                        + safeBookName(voiceId) + ".elevenexport.zip");
         File archiveTemp = new File(outputDirectory, archive.getName() + ".partial");
         if (archiveTemp.exists() && !archiveTemp.delete()) {
             throw new IOException("Could not clear partial archive.");
