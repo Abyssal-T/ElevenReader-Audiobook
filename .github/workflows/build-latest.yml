@@ -173,6 +173,11 @@ jobs:
           def inspect(data, label, depth=0):
               if depth > 4:
                   return
+              # The Morphe Gradle plugin copies the extension DEX directly and renames
+              # it to .mpe; it is not a ZIP archive.
+              if data.startswith(b"dex\\n"):
+                  bytecode_blobs.append((label, data))
+                  return
               try:
                   archive = zipfile.ZipFile(BytesIO(data))
               except zipfile.BadZipFile:
