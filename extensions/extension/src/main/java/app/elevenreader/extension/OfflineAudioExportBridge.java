@@ -454,10 +454,22 @@ public final class OfflineAudioExportBridge {
                 if (session == null) throw new IOException("ElevenReader did not open a playback stream.");
                 try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, true); }
                 catch (Throwable ignored) {}
+                // ReadsStreamingService.open() creates the WSS session independently of
+                // the service instance. On current ElevenReader builds its session tag
+                // is not reliably copied from the service tag, so bind the private
+                // capture identity directly to the returned session before any chunk
+                // can be requested. The WSS collector reads this exact session field.
+                try {
+                    setFieldValue(session, "tag", tag);
+                } catch (Throwable identityFailure) {
+                    throw new IOException(
+                            "Could not bind the isolated playback session to its audio capture.", identityFailure);
+                }
                 Object sessionTag = fieldValue(session, "tag");
                 if (!tag.equals(String.valueOf(sessionTag))) {
-                    throw new IOException("The isolated playback stream did not retain its capture identity.");
+                    throw new IOException("The isolated playback stream rejected its capture identity.");
                 }
+                CrashLogProvider.recordEvent("playback_capture_identity_bound");
                 Method hasMoreBytes = session.getClass().getMethod("hasMoreBytes");
                 Method hasEnded = session.getClass().getMethod("hasEnded");
                 Method getNextChunk = session.getClass().getMethod("getNextChunk");
