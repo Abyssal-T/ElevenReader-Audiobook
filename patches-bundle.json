@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-31T09:39:01.906007Z",
+  "created_at": "2026-12-31T09:43:27.864804Z",
   "description": "ElevenReader Audiobook Morphe patch source",
-  "download_url": "https://github.com/Abyssal-T/ElevenReader-Audiobook/releases/download/v0.1.67/patches-0.1.67.mpp",
+  "download_url": "https://github.com/Abyssal-T/ElevenReader-Audiobook/releases/download/v0.1.68/patches-0.1.68.mpp",
   "signature_download_url": "",
-  "version": "0.1.67"
+  "version": "0.1.68"
 }
