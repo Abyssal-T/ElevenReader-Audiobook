@@ -35,6 +35,26 @@ jobs:
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
 
+      - name: Test the shipped MP3 frame index against CBR, VBR, MPEG-2, and MPEG-2.5 audio
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          mkdir -p "$tmp/classes"
+          ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=440:duration=5' -c:a libmp3lame -q:a 3 "$tmp/vbr.mp3" -y
+          ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=660:duration=5' -c:a libmp3lame -b:a 128k "$tmp/cbr.mp3" -y
+          ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=550:duration=5' -ar 22050 -c:a libmp3lame -b:a 48k "$tmp/mpeg2.mp3" -y
+          ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=330:duration=5' -ar 11025 -c:a libmp3lame -b:a 32k "$tmp/mpeg25.mp3" -y
+          javac -d "$tmp/classes" \
+            extensions/extension/src/main/java/app/elevenreader/extension/Mp3FrameIndex.java \
+            worker/java/app/elevenreader/extension/Mp3FrameIndexSmokeTest.java
+          args=()
+          for audio in "$tmp/vbr.mp3" "$tmp/cbr.mp3" "$tmp/mpeg2.mp3" "$tmp/mpeg25.mp3"; do
+            expected="$(ffprobe -v error -show_entries stream=duration -of default=noprint_wrappers=1:nokey=1 "$audio")"
+            args+=("$audio" "$expected")
+          done
+          java -cp "$tmp/classes" app.elevenreader.extension.Mp3FrameIndexSmokeTest "${args[@]}"
+
       - name: Validate Python and Termux scripts
         run: |
           python3 -m compileall -q worker
