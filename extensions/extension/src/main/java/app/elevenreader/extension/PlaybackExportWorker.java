@@ -53,9 +53,18 @@ public final class PlaybackExportWorker extends Worker {
             }
             try {
                 setForegroundAsync(foregroundInfo("Starting playback capture", 0, 0)).get(20, TimeUnit.SECONDS);
+                CrashLogProvider.recordEvent("export_foreground_service_started");
             } catch (Throwable notificationFailure) {
-                CrashLogProvider.recordEvent("export_foreground_notification_unavailable="
-                        + notificationFailure.getClass().getSimpleName());
+                Throwable cause = notificationFailure instanceof java.util.concurrent.ExecutionException
+                        && notificationFailure.getCause() != null
+                        ? notificationFailure.getCause() : notificationFailure;
+                CrashLogProvider.recordEvent("export_foreground_service_start_failed="
+                        + cause.getClass().getSimpleName());
+                CrashLogProvider.recordException("Could not start foreground audiobook export", cause);
+                throw new java.io.IOException(
+                        "Could not start the required foreground export service: "
+                                + (cause.getMessage() == null
+                                ? cause.getClass().getSimpleName() : cause.getMessage()), cause);
             }
             Uri output = OfflineAudioExportBridge.runExportRequest(
                     getApplicationContext(), new File(path), new OfflineAudioExportBridge.ExportProgressListener() {
@@ -124,6 +133,7 @@ public final class PlaybackExportWorker extends Worker {
     }
 
     private void postCompletionNotification(Uri output) {
+        try {
         if (output == null) return;
         Context context = getApplicationContext();
         NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -145,6 +155,11 @@ public final class PlaybackExportWorker extends Worker {
                 .setContentIntent(pending)
                 .setAutoCancel(true);
         manager.notify(NOTIFICATION_ID + 1, builder.build());
+        } catch (Throwable failure) {
+            CrashLogProvider.recordEvent("export_completion_notification_failed="
+                    + failure.getClass().getSimpleName());
+            CrashLogProvider.recordException("Audiobook export completed but notification failed", failure);
+        }
     }
 
     private void updateRangeProgress(long captured, long total) {

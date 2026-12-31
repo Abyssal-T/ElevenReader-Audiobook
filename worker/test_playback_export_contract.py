@@ -46,6 +46,16 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", self.patch)
         self.assertIn("android.permission.BIND_JOB_SERVICE", self.patch)
 
+    def test_worker_requires_foreground_execution_and_isolates_completion_notification(self):
+        body = method_body(self.worker, "public Result doWork()")
+        self.assertLess(body.index("setForegroundAsync(foregroundInfo"), body.index("runExportRequest("))
+        self.assertIn("export_foreground_service_start_failed", body)
+        self.assertIn("Could not start the required foreground export service", body)
+        self.assertIn("throw new java.io.IOException", body)
+        notification = method_body(self.worker, "private void postCompletionNotification(")
+        self.assertIn("export_completion_notification_failed", notification)
+        self.assertIn("Audiobook export completed but notification failed", notification)
+
     def test_active_export_never_uses_native_offline_pipeline(self):
         for signature in (
             "public static Object dispatchDownloadAction(",
