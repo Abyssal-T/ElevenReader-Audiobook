@@ -38,6 +38,5 @@ The app's normal playback stream remains subject to the account and service rule
 
 ## Validation state
 
-- Published v0.1.52 passed the Morphe bundle build and the 10,000-chapter M4B regression suite.
-- The current `main` branch includes additional retry, completion notification, status, and settings polish changes that require the next CI bundle run.
+- Published v0.1.54 passed the Morphe bundle build and the 10,000-chapter M4B regression suite. It also resolves `ReadsStreamingService` from ElevenReader 1.7.42's Hilt singleton component when WorkManager recreates the process, so resumption does not depend on reopening the reader screen.
 - Physical runtime validation on the Samsung Galaxy S23 Ultra is still required. In particular, verify the WSS hook against the installed ElevenReader build, silent capture, the Download action interception, chapter timing, process-death resume, and opening the final M4B.
