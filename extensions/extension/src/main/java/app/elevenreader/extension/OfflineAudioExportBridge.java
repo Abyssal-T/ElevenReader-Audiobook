@@ -284,6 +284,201 @@ public final class OfflineAudioExportBridge {
                 }).show();
     }
 
+    private static void showChapterSelection(Activity activity) {
+        Object readMeta = currentReadMeta;
+        if (activity == null || activity.isFinishing() || readMeta == null) return;
+        try {
+            Object value = readMeta.getClass().getMethod("getChapters").invoke(readMeta);
+            if (!(value instanceof List) || ((List<?>) value).isEmpty()) {
+                throw new IOException("Chapter list is not available.");
+            }
+            List<?> chapters = (List<?>) value;
+            List<String> labels = new ArrayList<>();
+            int[] nativeIndices = new int[chapters.size()];
+            for (int i = 0; i < chapters.size(); i++) {
+                Object chapter = chapters.get(i);
+                nativeIndices[i] = ((Number) chapter.getClass().getMethod("getIndex").invoke(chapter)).intValue();
+                Object title = chapter.getClass().getMethod("getChapterName").invoke(chapter);
+                labels.add(String.format(Locale.ROOT, "%04d  %s", i + 1,
+                        title == null || title.toString().trim().isEmpty() ? "Chapter " + (i + 1) : title));
+            }
+            android.widget.LinearLayout layout = new android.widget.LinearLayout(activity);
+            layout.setOrientation(android.widget.LinearLayout.VERTICAL);
+            int pad = (int) (16 * activity.getResources().getDisplayMetrics().density);
+            layout.setPadding(pad, pad, pad, 0);
+            android.widget.TextView hint = new android.widget.TextView(activity);
+            hint.setText("Choose individual chapters below, or enter an inclusive start/end range. Leave both range fields blank to use only the checked chapters. If nothing is checked and both fields are blank, all chapters are included.");
+            layout.addView(hint);
+            android.widget.LinearLayout range = new android.widget.LinearLayout(activity);
+            range.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            android.widget.EditText start = new android.widget.EditText(activity);
+            start.setSingleLine(true);
+            start.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            start.setHint("Start #");
+            start.setEms(5);
+            android.widget.EditText end = new android.widget.EditText(activity);
+            end.setSingleLine(true);
+            end.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            end.setHint("End #");
+            end.setEms(5);
+            range.addView(start, new android.widget.LinearLayout.LayoutParams(0,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            range.addView(end, new android.widget.LinearLayout.LayoutParams(0,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            layout.addView(range);
+            android.widget.ListView list = new android.widget.ListView(activity);
+            list.setChoiceMode(android.widget.ListView.CHOICE_MODE_MULTIPLE);
+            list.setAdapter(new android.widget.ArrayAdapter<String>(activity,
+                    android.R.layout.simple_list_item_multiple_choice, labels));
+            list.setLayoutParams(new android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    (int) (Math.min(420, Math.max(180, chapters.size() * 44)) *
+                            activity.getResources().getDisplayMetrics().density)));
+            layout.addView(list);
+            AlertDialog dialog = new AlertDialog.Builder(activity)
+                    .setTitle("Choose audiobook chapters")
+                    .setView(layout)
+                    .setPositiveButton("Preview selection", null)
+                    .setNeutralButton("All chapters", null)
+                    .setNegativeButton("Cancel", null)
+                    .create();
+            dialog.setOnShowListener(ignored -> {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                    try {
+                        Set<Integer> selected = new HashSet<>();
+                        for (int i = 0; i < chapters.size(); i++) if (list.isItemChecked(i)) selected.add(i);
+                        String firstText = start.getText().toString().trim();
+                        String lastText = end.getText().toString().trim();
+                        int first = firstText.isEmpty() ? 1 : Integer.parseInt(firstText);
+                        int last = lastText.isEmpty() ? chapters.size() : Integer.parseInt(lastText);
+                        if (!firstText.isEmpty() || !lastText.isEmpty()) {
+                            if (first < 1 || last > chapters.size() || first > last) {
+                                throw new IllegalArgumentException("Enter a valid inclusive range from 1 to " + chapters.size() + ".");
+                            }
+                            for (int i = first - 1; i < last; i++) selected.add(i);
+                        }
+                        if (selected.isEmpty()) {
+                            throw new IllegalArgumentException("Select at least one chapter or enter a start/end range.");
+                        }
+                        ExportSelection choice = new ExportSelection(selected, chapters.size());
+                        dialog.dismiss();
+                        showSelectionPreview(activity, labels, selected, choice);
+                    } catch (Throwable failure) {
+                        new AlertDialog.Builder(activity).setTitle("Invalid chapter selection")
+                                .setMessage(failure.getMessage()).setPositiveButton("OK", null).show();
+                    }
+                });
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                    dialog.dismiss();
+                    showSelectionPreview(activity, labels, null, null);
+                });
+            });
+            dialog.show();
+        } catch (Throwable failure) {
+            new AlertDialog.Builder(activity).setTitle("Chapter selection unavailable")
+                    .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
+                    .setPositiveButton("OK", null).show();
+        }
+    }
+
+    private static void showSelectionPreview(Activity activity, List<String> labels,
+                                             Set<Integer> selected, ExportSelection choice) {
+        List<Integer> indices = new ArrayList<>();
+        if (selected == null) {
+            for (int i = 0; i < labels.size(); i++) indices.add(i);
+        } else {
+            indices.addAll(selected);
+            Collections.sort(indices);
+        }
+        long estimatedWords = 0L;
+        StringBuilder summary = new StringBuilder();
+        int shown = 0;
+        for (Integer index : indices) {
+            if (index < 0 || index >= labels.size()) continue;
+            if (shown < 40) summary.append(labels.get(index)).append('\n');
+            shown++;
+            estimatedWords += 1; // The chapter text is not included in ReadMeta; runtime estimate is explicitly conservative.
+        }
+        if (shown > 40) summary.append("… and ").append(shown - 40).append(" more chapters\n");
+        long estimatedMinutes = Math.max(1L, shown * 8L); // Conservative planning estimate until real chapter durations are checkpointed.
+        long estimatedBytes = estimatedMinutes * 60L * 96000L / 8L;
+        summary.append("\nIncluded chapters: ").append(shown).append(" / ").append(labels.size())
+                .append("\nPlanning estimate: about ").append(estimatedMinutes).append(" minutes of audio")
+                .append("\nEstimated M4B size at 96 kb/s: ")
+                .append(android.text.format.Formatter.formatFileSize(activity, estimatedBytes))
+                .append("\n\nPreview: this list is the exact chapter selection. Audio preview will be available after the selected native chapters are reconstructed.")
+                .append("\n\nPerformance: CPU-threaded AAC encoding with bounded memory. GPU acceleration is not applicable to this audio-only encode.");
+        new AlertDialog.Builder(activity).setTitle("Export preview")
+                .setMessage(summary.toString())
+                .setPositiveButton("Export selected chapters", (d, w) -> beginExport(activity, choice))
+                .setNegativeButton("Back", (d, w) -> showChapterSelection(activity))
+                .show();
+    }
+
+    private static final class EtaTracker {
+        private double smoothedSecondsPerUnit = -1d;
+        private int lastCompleted = -1;
+        private long lastSampleMs;
+        String update(int completed, int total, long startedAt) {
+            if (total <= 0 || completed <= 0 || completed >= total) return completed >= total ? "Finishing…" : "";
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (lastCompleted >= 0 && completed > lastCompleted && lastSampleMs > 0) {
+                double rate = (now - lastSampleMs) / 1000d / (completed - lastCompleted);
+                if (rate > 0d && rate < 3600d) {
+                    smoothedSecondsPerUnit = smoothedSecondsPerUnit < 0d
+                            ? rate : smoothedSecondsPerUnit * 0.65d + rate * 0.35d;
+                }
+            }
+            lastCompleted = completed;
+            lastSampleMs = now;
+            double secondsPerUnit = smoothedSecondsPerUnit > 0d
+                    ? smoothedSecondsPerUnit
+                    : ((now - startedAt) / 1000d) / completed;
+            if (secondsPerUnit <= 0d || Double.isInfinite(secondsPerUnit)) return "";
+            long remaining = Math.max(1L, Math.round((total - completed) * secondsPerUnit));
+            return formatEta(remaining);
+        }
+        private static String formatEta(long seconds) {
+            long hours = seconds / 3600L;
+            long minutes = (seconds % 3600L) / 60L;
+            long secs = seconds % 60L;
+            if (hours > 0) return hours + "h " + minutes + "m remaining";
+            if (minutes > 0) return minutes + "m " + secs + "s remaining";
+            return secs + "s remaining";
+        }
+    }
+
+    private static void previewFirstChapter(Activity activity, File chapterDirectory) {
+        File[] files = chapterDirectory.listFiles((dir, name) -> name.matches("0000-.*\\.(mp3|m4a|aac|ogg|wav)"));
+        if (files == null || files.length == 0) {
+            files = chapterDirectory.listFiles((dir, name) -> name.matches("0001-.*\\.(mp3|m4a|aac|ogg|wav)"));
+        }
+        if (files == null || files.length == 0) {
+            new AlertDialog.Builder(activity).setTitle("Audio preview unavailable")
+                    .setMessage("No reconstructed chapter audio file was found yet.").setPositiveButton("OK", null).show();
+            return;
+        }
+        final android.media.MediaPlayer player = new android.media.MediaPlayer();
+        try {
+            player.setDataSource(files[0].getAbsolutePath());
+            player.setOnPreparedListener(mp -> mp.start());
+            player.setOnCompletionListener(mp -> { try { mp.release(); } catch (Throwable ignored) {} });
+            player.prepareAsync();
+            new AlertDialog.Builder(activity).setTitle("Audio preview")
+                    .setMessage("Playing the beginning of " + files[0].getName() + ".")
+                    .setPositiveButton("Stop", (d, w) -> { try { player.stop(); } catch (Throwable ignored) {} player.release(); })
+                    .setOnCancelListener(d -> { try { player.stop(); } catch (Throwable ignored) {} player.release(); })
+                    .show();
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                try { if (player.isPlaying()) { player.stop(); player.release(); } } catch (Throwable ignored) {}
+            }, 30000L);
+        } catch (Throwable failure) {
+            try { player.release(); } catch (Throwable ignored) {}
+            new AlertDialog.Builder(activity).setTitle("Audio preview failed")
+                    .setMessage(failure.getMessage()).setPositiveButton("OK", null).show();
+        }
+    }
+
     /** Hash verification is performed off the UI thread; large books may contain many gigabytes. */
     private static void showExportStatus(Activity activity) {
         Object readMeta = currentReadMeta;
@@ -525,6 +720,9 @@ public final class OfflineAudioExportBridge {
                                                 + (remaining.isEmpty() ? "" : "\nETA: " + remaining));
                             }
                         }), cancelRequested, selection);
+                if (!awaitPreviewDecision(activity, chapterDirectory)) {
+                    throw new IOException("Export cancelled after chapter preview.");
+                }
                 String bookTitle = (String) readMetaForExport.getClass().getMethod("getTitle").invoke(readMetaForExport);
                 String readId = readIdOf(readMetaForExport);
                 String outputBase = safeBookName(bookTitle);
@@ -597,6 +795,34 @@ public final class OfflineAudioExportBridge {
         }, "ElevenReader-Audiobook-Export");
         worker.setDaemon(true);
         worker.start();
+    }
+
+    private static boolean awaitPreviewDecision(Activity activity, File chapterDirectory) throws IOException {
+        java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        AtomicBoolean proceed = new AtomicBoolean(false);
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing()) { latch.countDown(); return; }
+            AlertDialog dialog = new AlertDialog.Builder(activity)
+                    .setTitle("Preview reconstructed audio")
+                    .setMessage("The selected chapter audio has been reconstructed and checkpointed. Play a 30-second sample before assembling the M4B?")
+                    .setPositiveButton("Continue to M4B", (d, w) -> { proceed.set(true); latch.countDown(); })
+                    .setNeutralButton("Play 30-second sample", null)
+                    .setNegativeButton("Cancel export", (d, w) -> latch.countDown())
+                    .create();
+            dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+                    .setOnClickListener(v -> previewFirstChapter(activity, chapterDirectory)));
+            dialog.setOnCancelListener(d -> latch.countDown());
+            dialog.show();
+        });
+        try {
+            if (!latch.await(30, java.util.concurrent.TimeUnit.MINUTES)) {
+                throw new IOException("Timed out waiting for preview confirmation.");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Export was interrupted while waiting for preview.", interrupted);
+        }
+        return proceed.get();
     }
 
     private static boolean hasReadMetaShape(Object value) {
