@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.content.pm.ServiceInfo;
 import android.net.Uri;
 import android.os.Build;
 
@@ -23,6 +24,8 @@ public final class PlaybackExportWorker extends Worker {
     private static final String CHANNEL_ID = "elevenreader_m4b_export";
     private static final int NOTIFICATION_ID = 0x0e11;
     private volatile AtomicBoolean cancelSignal;
+    private long etaStartedAtMs;
+    private int etaBaseCompleted;
 
     public PlaybackExportWorker(Context context, WorkerParameters parameters) {
         super(context, parameters);
@@ -50,7 +53,7 @@ public final class PlaybackExportWorker extends Worker {
             Uri output = OfflineAudioExportBridge.runExportRequest(
                     getApplicationContext(), new File(path), new OfflineAudioExportBridge.ExportProgressListener() {
                         @Override public void onProgress(int completed, int total) {
-                            updateForeground("Capturing chapters " + completed + " / " + total, completed, total);
+                            updateChapterProgress(completed, total);
                         }
                         @Override public void onStage(String stage) {
                             updateForeground(stage, 0, 0);
@@ -88,6 +91,28 @@ public final class PlaybackExportWorker extends Worker {
         super.onStopped();
     }
 
+    private void updateChapterProgress(int completed, int total) {
+        long now = System.currentTimeMillis();
+        if (etaStartedAtMs == 0L) { etaStartedAtMs = now; etaBaseCompleted = completed; }
+        int newlyCompleted = completed - etaBaseCompleted;
+        String eta = "";
+        if (newlyCompleted > 0 && completed < total) {
+            long elapsed = Math.max(1L, now - etaStartedAtMs);
+            long remaining = (elapsed / newlyCompleted) * (long) (total - completed);
+            eta = " · ETA " + formatDuration(remaining);
+        }
+        updateForeground("Capturing chapters " + completed + " / " + total + eta, completed, total);
+    }
+
+    private static String formatDuration(long millis) {
+        long seconds = Math.max(0L, millis / 1000L);
+        long hours = seconds / 3600L;
+        long minutes = (seconds % 3600L) / 60L;
+        if (hours > 0) return hours + "h " + minutes + "m";
+        if (minutes > 0) return minutes + "m " + (seconds % 60L) + "s";
+        return seconds + "s";
+    }
+
     private void updateForeground(String text, int progress, int total) {
         try {
             setProgressAsync(new Data.Builder().putString("stage", text)
@@ -115,6 +140,9 @@ public final class PlaybackExportWorker extends Worker {
                 .setCategory(Notification.CATEGORY_PROGRESS);
         if (total > 0) builder.setProgress(total, Math.max(0, Math.min(progress, total)), false);
         else builder.setProgress(0, 0, true);
+        if (Build.VERSION.SDK_INT >= 29) {
+            return new ForegroundInfo(NOTIFICATION_ID, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        }
         return new ForegroundInfo(NOTIFICATION_ID, builder.build());
     }
 }

@@ -69,8 +69,8 @@ private object WssStreamingSessionChunkEmitFingerprint : Fingerprint(
 private val elevenReaderExtensionPatch = sharedExtensionPatch("extension")
 
 val offlineAudioExportPatch = patch(
-    name = "Export offline audiobook",
-    description = "Captures ElevenReader's normal playback stream and assembles resumable M4B audiobooks on-device."
+    name = "Export audiobook",
+    description = "Captures silent normal-playback audio in a persistent background job and assembles resumable M4B audiobooks on-device."
 ) {
     compatibleWith(COMPATIBILITY_ELEVEN_READER)
     dependsOn(elevenReaderExtensionPatch)

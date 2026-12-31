@@ -59,6 +59,7 @@ import androidx.work.ExistingWorkPolicy;
 import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.WorkManager;
+import androidx.work.WorkInfo;
 
 /**
  * Runtime-side exporter for audio already saved by ElevenReader's own offline
@@ -123,6 +124,7 @@ public final class OfflineAudioExportBridge {
     private OfflineAudioExportBridge() {}
 
     /** Captures the real ReadsStreamingService supplied to the player ViewModel. */
+        /** Captures the app-owned normal playback service from the real PlayerViewModel. */
     public static void capturePlayerViewModel(Object viewModel) {
         if (viewModel == null) return;
         try {
@@ -131,9 +133,11 @@ public final class OfflineAudioExportBridge {
             Object service = field.get(viewModel);
             if (service != null && "io.elevenlabs.data.services.ReadsStreamingService".equals(
                     service.getClass().getName())) {
+                Object previous = streamingServiceRef;
                 streamingServiceRef = service;
                 CrashLogProvider.recordEvent("normal_playback_streaming_service_captured");
-                tryAutoExport(getCurrentActivity());
+                if (previous == null) tryAutoExport(getCurrentActivity(), true);
+                else tryAutoExport(getCurrentActivity(), false);
             }
         } catch (Throwable failure) {
             CrashLogProvider.recordEvent("normal_playback_service_capture_failed="
@@ -302,14 +306,15 @@ public final class OfflineAudioExportBridge {
         }
     }
 
-    private static List<ChunkFile> capturePlaybackChapter(
-            Object service, String readId, String voiceId, ChapterRow chapter,
+        private static List<ChunkFile> capturePlaybackRange(
+            Object service, String readId, String voiceId, long startPosition, long endPosition,
             File chunkDirectory, AtomicBoolean cancelSignal
     ) throws IOException {
+        if (endPosition <= startPosition) throw new IOException("Selected playback range is empty.");
         if (chunkDirectory.exists()) deleteDirectoryTree(chunkDirectory);
-        if (!chunkDirectory.mkdirs()) throw new IOException("Could not create chapter capture directory.");
+        if (!chunkDirectory.mkdirs()) throw new IOException("Could not create playback range capture directory.");
         String tag = "m4b-export-" + UUID.randomUUID().toString();
-        CaptureState state = new CaptureState(chunkDirectory, chapter.start, chapter.end);
+        CaptureState state = new CaptureState(chunkDirectory, startPosition, endPosition);
         Object session = null;
         ACTIVE_STREAM_CAPTURES.put(tag, state);
         try {
@@ -317,8 +322,10 @@ public final class OfflineAudioExportBridge {
             try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, true); }
             catch (Throwable ignored) {}
             Method open = service.getClass().getMethod("open", String.class, long.class, String.class);
-            session = open.invoke(service, readId, chapter.start, voiceId);
+            session = open.invoke(service, readId, startPosition, voiceId);
             if (session == null) throw new IOException("ElevenReader did not open a playback stream.");
+            try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, true); }
+            catch (Throwable ignored) {}
             Object sessionTag = fieldValue(session, "tag");
             if (!tag.equals(String.valueOf(sessionTag))) {
                 throw new IOException("The isolated playback stream did not retain its capture identity.");
@@ -332,27 +339,25 @@ public final class OfflineAudioExportBridge {
                 if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
                 Throwable captureFailure;
                 long capturedUntil;
-                boolean finalSeen;
                 synchronized (state) {
                     captureFailure = state.failure;
                     capturedUntil = state.nextPosition;
-                    finalSeen = state.finalSeen;
                 }
                 if (captureFailure != null) {
                     throw new IOException("A playback audio chunk could not be saved.", captureFailure);
                 }
-                if (capturedUntil >= chapter.end) break;
+                if (capturedUntil >= endPosition) break;
                 Object streamError = getError.invoke(session);
                 if (streamError instanceof Throwable) {
                     throw new IOException("ElevenReader playback stream failed.", (Throwable) streamError);
                 }
                 boolean hasBytes = Boolean.TRUE.equals(hasMoreBytes.invoke(session));
                 if (hasBytes) {
-                    getNextChunk.invoke(session); // Drain the queue; the hook has already durably saved the MP3 + alignment.
+                    getNextChunk.invoke(session);
                 } else if (Boolean.TRUE.equals(hasEnded.invoke(session))) {
                     synchronized (state) {
-                        if (state.nextPosition < chapter.end) {
-                            throw new IOException("Playback stream ended before the selected chapter was complete.");
+                        if (state.nextPosition < endPosition) {
+                            throw new IOException("Playback stream ended before the selected chapter range was complete.");
                         }
                     }
                     break;
@@ -369,7 +374,7 @@ public final class OfflineAudioExportBridge {
                 }
             }
             List<ChunkFile> chunks = listChunks(chunkDirectory);
-            if (chunks.isEmpty()) throw new IOException("Playback generated no audio chunks for chapter " + (chapter.index + 1) + ".");
+            if (chunks.isEmpty()) throw new IOException("Playback generated no audio chunks for the selected range.");
             return chunks;
         } catch (IOException failure) {
             throw failure;
@@ -377,8 +382,7 @@ public final class OfflineAudioExportBridge {
             Throwable cause = failure instanceof java.lang.reflect.InvocationTargetException
                     && ((java.lang.reflect.InvocationTargetException) failure).getCause() != null
                     ? ((java.lang.reflect.InvocationTargetException) failure).getCause() : failure;
-            throw new IOException("Could not generate chapter " + (chapter.index + 1)
-                    + " through ElevenReader's normal playback stream.", cause);
+            throw new IOException("Could not generate selected chapters through ElevenReader's normal playback stream.", cause);
         } finally {
             ACTIVE_STREAM_CAPTURES.remove(tag);
             try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, false); }
@@ -450,14 +454,43 @@ public final class OfflineAudioExportBridge {
         tryAutoExport(getCurrentActivity());
     }
 
-            private static void tryAutoExport(Activity activity) {
+                private static void tryAutoExport(Activity activity) {
+        tryAutoExport(activity, false);
+    }
+
+    private static void tryAutoExport(Activity activity, boolean replaceExisting) {
         if (activity == null || activity.isFinishing() || streamingServiceRef == null) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         if (!preferences.getBoolean(PREF_PENDING, false) || preferences.getBoolean(PREF_PAUSED, false)) return;
         String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
         String workName = preferences.getString(PREF_WORK_NAME, null);
         if (requestPath == null || workName == null || !new File(requestPath).isFile()) return;
-        enqueueExportWork(activity.getApplicationContext(), new File(requestPath), workName, false);
+        try {
+            enqueueExportWork(activity.getApplicationContext(), new File(requestPath), workName, replaceExisting);
+        } catch (Throwable failure) {
+            CrashLogProvider.recordEvent("pending_export_requeue_failed=" + failure.getClass().getSimpleName());
+        }
+    }
+
+    private static void resumePendingExport(Activity activity) {
+        if (activity == null || activity.isFinishing()) return;
+        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
+        String workName = preferences.getString(PREF_WORK_NAME, null);
+        if (requestPath == null || workName == null || !new File(requestPath).isFile()) {
+            beginExport(activity, null, false);
+            return;
+        }
+        preferences.edit().putBoolean(PREF_PAUSED, false)
+                .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).apply();
+        try {
+            enqueueExportWork(activity.getApplicationContext(), new File(requestPath), workName, true);
+            Toast.makeText(activity, "Resuming from verified chapter checkpoints.", Toast.LENGTH_LONG).show();
+        } catch (Throwable failure) {
+            new AlertDialog.Builder(activity).setTitle("Could not resume export")
+                    .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
+                    .setPositiveButton("OK", null).show();
+        }
     }
 
     private static void persistPendingExport(Context context, String readId, String voiceId) {
@@ -505,7 +538,24 @@ public final class OfflineAudioExportBridge {
 
     /** Forwards normal actions, offers one-tap download-and-export, and intercepts removal. */
         /** Leave ElevenReader's native download actions untouched; export is started from its settings row. */
+        /** Routes the player Download action to the independent M4B exporter, never OfflineReadsService. */
     public static Object dispatchDownloadAction(Object callback, Object action) {
+        String actionName = action instanceof Enum
+                ? ((Enum<?>) action).name()
+                : String.valueOf(action);
+        Activity activity = getCurrentActivity();
+        if ("DOWNLOAD".equals(actionName) || "RETRY_DOWNLOAD".equals(actionName)) {
+            if (activity != null && !activity.isFinishing()) {
+                beginExport(activity, null, false);
+            } else {
+                CrashLogProvider.recordEvent("m4b_export_download_action_without_activity");
+            }
+            return unitValue();
+        }
+        if ("CANCEL_DOWNLOAD".equals(actionName)) {
+            if (activity != null && !activity.isFinishing()) cancelExport(activity);
+            return unitValue();
+        }
         return invokeOriginalCallback(callback, action);
     }
 
@@ -631,7 +681,9 @@ public final class OfflineAudioExportBridge {
                 request.optString("coverUrl", ""), chapters, outputDirectory,
                 progressListener, cancelSignal, selection);
         if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
-        String outputBase = safeBookName(title) + "-" + safeBookName(readId) + "-" + safeBookName(voiceId);
+        String selectionKey = request.optString("selectionKey", "all");
+        String outputBase = safeBookName(title) + "-" + safeBookName(readId) + "-"
+                + safeBookName(voiceId) + "-" + safeBookName(selectionKey);
         File m4b = new File(outputDirectory, outputBase + ".m4b");
         M4bAssembler.assemble(context, chapterDirectory, m4b, new M4bAssembler.StageListener() {
             @Override public void onStage(String stage) {
@@ -898,6 +950,8 @@ public final class OfflineAudioExportBridge {
             int damaged = 0;
             long verifiedBytes = 0L;
             String warning = "";
+            String workerState = "Not queued";
+            String workerStage = "";
             try {
                 File outputRoot = new File(activity.getFilesDir(), "elevenreader-exports");
                 String prefix = safeBookName(readId) + "-" + safeBookName(voiceId) + "-playback";
@@ -910,6 +964,19 @@ public final class OfflineAudioExportBridge {
                             bookDirectory = candidate;
                         }
                     }
+                }
+                SharedPreferences savedPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String savedWorkName = savedPreferences.getString(PREF_WORK_NAME, null);
+                if (savedWorkName != null) {
+                    try {
+                        List<WorkInfo> infos = WorkManager.getInstance(activity.getApplicationContext())
+                                .getWorkInfosForUniqueWork(savedWorkName).get(10, TimeUnit.SECONDS);
+                        if (infos != null && !infos.isEmpty()) {
+                            WorkInfo info = infos.get(0);
+                            workerState = info.getState().name();
+                            workerStage = info.getProgress().getString("stage");
+                        }
+                    } catch (Throwable ignored) {}
                 }
                 if (bookDirectory != null) {
                     File manifestFile = new File(bookDirectory, "export-manifest.properties");
@@ -950,6 +1017,8 @@ public final class OfflineAudioExportBridge {
                                 damaged++;
                             }
                         }
+                        int sidecarCount = countVerifiedChapterSidecars(bookDirectory);
+                        completed = Math.max(completed, sidecarCount);
                         damaged = total - completed;
                     }
                 }
@@ -965,6 +1034,8 @@ public final class OfflineAudioExportBridge {
             final int invalid = damaged;
             final long bytes = verifiedBytes;
             final String issue = warning;
+            final String stateText = workerState;
+            final String stageText = workerStage;
             activity.runOnUiThread(() -> {
                 if (checking.isShowing()) checking.dismiss();
                 if (activity.isFinishing()) return;
@@ -988,7 +1059,7 @@ public final class OfflineAudioExportBridge {
                 message.append("\n\nCompleted chapter files are rechecked with SHA-256 before they are reused.");
                 new AlertDialog.Builder(activity).setTitle("Export progress")
                         .setMessage(message.toString())
-                        .setPositiveButton("Export / resume", (dialog, which) -> beginExport(activity))
+                        .setPositiveButton("Resume export", (dialog, which) -> resumePendingExport(activity))
                         .setNeutralButton("Cancel export", (dialog, which) -> cancelExport(activity))
                         .setNegativeButton("Close", null).show();
             });
@@ -1463,7 +1534,7 @@ public final class OfflineAudioExportBridge {
         }
     }
 
-    private static File exportPlaybackBook(
+        private static File exportPlaybackBook(
             Context context, String readId, String voiceId, String bookTitle,
             String author, String narrator, String language, String genre,
             String publicationDate, String description, String coverUrl,
@@ -1524,27 +1595,53 @@ public final class OfflineAudioExportBridge {
         File manifestFile = new File(bookDirectory, "export-manifest.properties");
         Properties manifest = loadManifest(manifestFile, readId, voiceId, rows.size());
         java.util.SortedMap<Integer, ChapterResult> completed = new java.util.TreeMap<>();
-        Object isolatedService = cloneStreamingService(streamingServiceRef, context);
-
+        List<ChapterRow> missing = new ArrayList<>();
         for (ChapterRow row : rows) {
             if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
-            ChapterResult result = verifyExistingChapter(bookDirectory, manifest, row);
-            if (result == null) {
-                File captureDirectory = new File(bookDirectory, "capture-" + row.index);
-                List<ChunkFile> chunks = capturePlaybackChapter(
-                        isolatedService, readId, voiceId, row, captureDirectory, cancelSignal);
-                result = exportChapter(bookDirectory, row, chunks, cancelSignal);
-                deleteDirectoryTree(captureDirectory);
+            ChapterResult existing = verifyExistingChapter(bookDirectory, manifest, row);
+            if (existing != null) completed.put(row.index, existing);
+            else missing.add(row);
+        }
+        if (progressListener != null) progressListener.onProgress(completed.size(), rows.size());
+
+        Object isolatedService = cloneStreamingService(streamingServiceRef, context);
+        List<ChapterRow> group = new ArrayList<>();
+        int groupNumber = 0;
+        for (int missingIndex = 0; missingIndex <= missing.size(); missingIndex++) {
+            ChapterRow next = missingIndex < missing.size() ? missing.get(missingIndex) : null;
+            boolean split = next == null;
+            if (!split && !group.isEmpty()) {
+                ChapterRow previous = group.get(group.size() - 1);
+                split = next.index != previous.index + 1 || next.start > previous.end;
             }
-            completed.put(row.index, result);
-            writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
-                    publicationDate, description, readId, voiceId, rows.size(), completed);
-            manifest = loadManifest(manifestFile, readId, voiceId, rows.size());
-            if (progressListener != null) progressListener.onProgress(completed.size(), rows.size());
+            if (split && !group.isEmpty()) {
+                ChapterRow first = group.get(0);
+                ChapterRow last = group.get(group.size() - 1);
+                File captureDirectory = new File(bookDirectory,
+                        "capture-range-" + first.index + "-" + last.index + "-" + groupNumber++);
+                List<ChunkFile> chunks = capturePlaybackRange(isolatedService, readId, voiceId,
+                        first.start, last.end, captureDirectory, cancelSignal);
+                for (ChapterRow row : group) {
+                    if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
+                    ChapterResult result = exportChapter(bookDirectory, row, chunks, cancelSignal);
+                    writeChapterSidecar(bookDirectory, result);
+                    completed.put(row.index, result);
+                    if (completed.size() % 50 == 0 || completed.size() == rows.size()) {
+                        writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
+                                publicationDate, description, readId, voiceId, rows.size(), completed);
+                    }
+                    if (progressListener != null) progressListener.onProgress(completed.size(), rows.size());
+                }
+                deleteDirectoryTree(captureDirectory);
+                group.clear();
+            }
+            if (next != null) group.add(next);
         }
         if (completed.size() != rows.size()) {
             throw new IOException("Not every selected chapter has a verified playback checkpoint.");
         }
+        writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
+                publicationDate, description, readId, voiceId, rows.size(), completed);
         return bookDirectory;
     }
 
@@ -1716,28 +1813,104 @@ public final class OfflineAudioExportBridge {
         return manifest;
     }
 
+        private static int countVerifiedChapterSidecars(File directory) {
+        if (directory == null || !directory.isDirectory()) return 0;
+        File[] files = directory.listFiles((parent, name) ->
+                name.matches("chapter-[0-9]{5}\\.meta\\.json"));
+        if (files == null) return 0;
+        int verified = 0;
+        for (File sidecar : files) {
+            try {
+                JSONObject json = new JSONObject(readUtf8(sidecar));
+                String fileName = json.getString("fileName");
+                long bytes = json.getLong("bytes");
+                String digest = json.getString("sha256");
+                File chapter = new File(directory, fileName);
+                if (fileName.equals(chapter.getName()) && bytes > 0 && chapter.isFile()
+                        && chapter.length() == bytes && digest.equals(sha256(chapter))) verified++;
+            } catch (Throwable ignored) {}
+        }
+        return verified;
+    }
+
     private static ChapterResult verifyExistingChapter(File directory, Properties manifest, ChapterRow row)
             throws IOException {
         String checkpoint = manifest.getProperty("completed." + row.index);
-        if (checkpoint == null) return null;
-        String[] fields = checkpoint.split("\\|", 7);
-        if (fields.length != 7) return null;
+        if (checkpoint != null) {
+            String[] fields = checkpoint.split("\\|", 7);
+            if (fields.length == 7) {
+                try {
+                    int index = Integer.parseInt(fields[0]);
+                    String fileName = fields[1];
+                    long bytes = Long.parseLong(fields[2]);
+                    int chunks = Integer.parseInt(fields[3]);
+                    String digest = fields[4].toLowerCase(Locale.ROOT);
+                    String title = new String(Base64.decode(fields[5], Base64.DEFAULT), "UTF-8");
+                    long durationMs = Long.parseLong(fields[6]);
+                    if (index == row.index && fileName.equals(new File(fileName).getName())
+                            && !fileName.contains("\\") && bytes > 0 && chunks > 0
+                            && digest.matches("[0-9a-f]{64}") && durationMs > 0) {
+                        File file = new File(directory, fileName);
+                        if (file.getCanonicalFile().toPath().startsWith(directory.getCanonicalFile().toPath())
+                                && file.isFile() && file.length() == bytes && digest.equals(sha256(file))) {
+                            return new ChapterResult(index, title, file, bytes, chunks, digest, durationMs);
+                        }
+                    }
+                } catch (RuntimeException | java.io.UnsupportedEncodingException ignored) {
+                    // Fall through to the per-chapter durable sidecar.
+                }
+            }
+        }
+        return verifyChapterSidecar(directory, row);
+    }
+
+    private static File chapterSidecarFile(File directory, int index) {
+        return new File(directory, String.format(Locale.ROOT, "chapter-%05d.meta.json", index + 1));
+    }
+
+    private static void writeChapterSidecar(File directory, ChapterResult result) throws IOException {
+        JSONObject json = new JSONObject();
         try {
-            int index = Integer.parseInt(fields[0]);
-            String fileName = fields[1];
-            long bytes = Long.parseLong(fields[2]);
-            int chunks = Integer.parseInt(fields[3]);
-            String digest = fields[4].toLowerCase(Locale.ROOT);
-            String title = new String(Base64.decode(fields[5], Base64.DEFAULT), "UTF-8");
-            long durationMs = Long.parseLong(fields[6]);
-            if (index != row.index || fileName.isEmpty() || !new File(fileName).getName().equals(fileName)
+            json.put("index", result.index);
+            json.put("title", result.title);
+            json.put("fileName", result.file.getName());
+            json.put("bytes", result.bytes);
+            json.put("chunkCount", result.chunkCount);
+            json.put("sha256", result.sha256);
+            json.put("durationMs", result.durationMs);
+        } catch (JSONException failure) {
+            throw new IOException("Could not serialize chapter checkpoint.", failure);
+        }
+        File target = chapterSidecarFile(directory, result.index);
+        File temporary = new File(directory, target.getName() + ".tmp");
+        try (FileOutputStream output = new FileOutputStream(temporary)) {
+            output.write(json.toString().getBytes("UTF-8"));
+            output.getFD().sync();
+        }
+        moveReplacing(temporary, target);
+    }
+
+    private static ChapterResult verifyChapterSidecar(File directory, ChapterRow row) throws IOException {
+        File sidecar = chapterSidecarFile(directory, row.index);
+        if (!sidecar.isFile()) return null;
+        try {
+            JSONObject json = new JSONObject(readUtf8(sidecar));
+            int index = json.getInt("index");
+            String title = json.getString("title");
+            String fileName = json.getString("fileName");
+            long bytes = json.getLong("bytes");
+            int chunks = json.getInt("chunkCount");
+            String digest = json.getString("sha256").toLowerCase(Locale.ROOT);
+            long durationMs = json.getLong("durationMs");
+            if (index != row.index || !title.equals(row.title)
+                    || fileName.isEmpty() || !fileName.equals(new File(fileName).getName())
                     || fileName.contains("\\") || bytes <= 0 || chunks <= 0
-                    || digest.length() != 64 || !digest.matches("[0-9a-f]{64}") || durationMs <= 0) return null;
+                    || !digest.matches("[0-9a-f]{64}") || durationMs <= 0) return null;
             File file = new File(directory, fileName);
             if (!file.getCanonicalFile().toPath().startsWith(directory.getCanonicalFile().toPath())
                     || !file.isFile() || file.length() != bytes || !digest.equals(sha256(file))) return null;
             return new ChapterResult(index, title, file, bytes, chunks, digest, durationMs);
-        } catch (RuntimeException | java.io.UnsupportedEncodingException failure) {
+        } catch (JSONException | RuntimeException failure) {
             return null;
         }
     }
