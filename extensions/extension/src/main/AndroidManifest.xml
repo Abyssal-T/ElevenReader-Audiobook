@@ -1,8 +1,4 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Direct creation of /storage/emulated/0/log requires the user to grant
-         Android's special all-files access permission on modern Android. -->
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
-
     <application>
         <provider
             android:name="app.elevenreader.extension.CrashLogProvider"
