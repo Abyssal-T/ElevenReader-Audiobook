@@ -8,8 +8,9 @@ dependencies {
     compileOnly(libs.morphe.extensions.library)
     // LGPL audio build: provides FFmpeg/FFprobe for on-device M4B assembly.
     implementation(libs.ffmpegkit.audio)
-    // The target ElevenReader app already ships WorkManager; compile against it without bundling a second runtime.
-    compileOnly("androidx.work:work-runtime:2.10.0")
+    // ElevenReader 1.7.42 does not provide androidx.work.Data at runtime.
+    // Package WorkManager and its runtime dependencies into this extension DEX.
+    implementation("androidx.work:work-runtime:2.10.0")
 }
 
 android {
