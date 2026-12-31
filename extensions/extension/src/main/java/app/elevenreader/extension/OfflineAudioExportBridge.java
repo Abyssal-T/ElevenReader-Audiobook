@@ -283,7 +283,7 @@ public final class OfflineAudioExportBridge {
                     for (int i = 0; i < total; i++) {
                         String entry = manifest.getProperty("completed." + i);
                         if (entry == null) continue;
-                        String[] fields = entry.split("\\\\|", 6);
+                        String[] fields = entry.split("\\|", 6);
                         if (fields.length != 6) { damaged++; continue; }
                         try {
                             int chapterIndex = Integer.parseInt(fields[0]);
@@ -302,7 +302,7 @@ public final class OfflineAudioExportBridge {
                             damaged++;
                         }
                     }
-                    damaged = Math.max(damaged, total - completed - Math.max(0, total - completed - damaged));
+                    damaged = total - completed;
                 }
             } catch (Throwable failure) {
                 warning = "The saved checkpoint could not be fully checked: "
