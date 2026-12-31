@@ -1048,10 +1048,15 @@ public final class OfflineAudioExportBridge {
         if (activity == null || activity.isFinishing()) return;
         Object readMeta = currentReadMeta;
         SharedPreferences initialPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String readId = readMeta == null ? null : readIdOf(readMeta);
-        String voiceId = readMeta == null ? null : voiceIdOf(readMeta);
-        if (readId == null) readId = initialPreferences.getString(PREF_READ_ID, null);
-        if (voiceId == null) voiceId = initialPreferences.getString(PREF_VOICE_ID, null);
+        boolean pendingAtOpen = initialPreferences.getBoolean(PREF_PENDING, false);
+        String currentReadId = readMeta == null ? null : readIdOf(readMeta);
+        String currentVoiceId = readMeta == null ? null : voiceIdOf(readMeta);
+        String savedReadId = initialPreferences.getString(PREF_READ_ID, null);
+        String savedVoiceId = initialPreferences.getString(PREF_VOICE_ID, null);
+        final String readId = pendingAtOpen && savedReadId != null ? savedReadId
+                : (currentReadId != null ? currentReadId : savedReadId);
+        final String voiceId = pendingAtOpen && savedVoiceId != null ? savedVoiceId
+                : (currentVoiceId != null ? currentVoiceId : savedVoiceId);
         if (readId == null || voiceId == null) {
             String lastUri = initialPreferences.getString(PREF_LAST_OUTPUT_URI, null);
             String lastTitle = initialPreferences.getString(PREF_LAST_OUTPUT_TITLE, "Audiobook");
