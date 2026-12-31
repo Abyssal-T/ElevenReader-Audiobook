@@ -59,15 +59,6 @@ import java.lang.reflect.Constructor;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
-import androidx.work.Configuration;
-import androidx.work.BackoffPolicy;
-import androidx.work.Constraints;
-import androidx.work.Data;
-import androidx.work.ExistingWorkPolicy;
-import androidx.work.NetworkType;
-import androidx.work.OneTimeWorkRequest;
-import androidx.work.WorkManager;
-import androidx.work.WorkInfo;
 
 /**
  * Runtime-side M4B exporter that captures audio from an isolated instance of ElevenReader's
@@ -148,92 +139,7 @@ public final class OfflineAudioExportBridge {
     }
 
 
-    private static final Object WORK_MANAGER_INIT_LOCK = new Object();
     private static final ReentrantLock EXPORT_EXECUTION_LOCK = new ReentrantLock();
-    private static volatile boolean workManagerInitializationAttempted;
-
-    /**
-     * The Morphe extension contributes WorkManager DEX classes but cannot merge the AAR's
-     * resources. WorkManager 2.10.0 reads androidx.work.R.bool.workmanager_test_configuration
-     * while creating its database. Its compiled resource ID can therefore resolve to an
-     * unrelated host resource (observed on ElevenReader as a String), causing getBoolean()
-     * to throw before scheduling starts.
-     *
-     * This context supplies the only correct production value for that WorkManager-only
-     * switch (false) while leaving every other host resource lookup unchanged. Returning
-     * this wrapper from getApplicationContext() is important because WorkManager unwraps
-     * the context before it creates WorkDatabase.
-     */
-    private static final class WorkManagerResourceContext extends ContextWrapper {
-        private final Resources workManagerResources;
-
-        WorkManagerResourceContext(Context base) {
-            super(base);
-            Resources source = base.getResources();
-            workManagerResources = new Resources(
-                    source.getAssets(), source.getDisplayMetrics(), source.getConfiguration()) {
-                @Override
-                public boolean getBoolean(int id) throws NotFoundException {
-                    if (id == androidx.work.R.bool.workmanager_test_configuration) {
-                        return false;
-                    }
-                    return super.getBoolean(id);
-                }
-            };
-        }
-
-        @Override
-        public Resources getResources() {
-            return workManagerResources;
-        }
-
-        @Override
-        public Context getApplicationContext() {
-            return this;
-        }
-    }
-
-    /**
-     * Initialize lazily on the first exporter action, after the host Application has
-     * completed startup. Never run WorkManager initialization from attachBaseContext:
-     * that is too early for this host and can prevent ElevenReader itself from launching.
-     */
-    private static WorkManager getWorkManager(Context context) {
-        if (context == null) throw new IllegalArgumentException("Application context is unavailable.");
-        // The extension DEX retains WorkManager's library resource IDs, but Morphe merges
-        // DEX without merging AAR resources. Give WorkManager a context that safely handles
-        // its optional test-configuration boolean when that ID resolves to a host string.
-        Context appContext = new WorkManagerResourceContext(context.getApplicationContext());
-        synchronized (WORK_MANAGER_INIT_LOCK) {
-            if (!workManagerInitializationAttempted) {
-                try {
-                    Context workManagerContext = new WorkManagerResourceContext(appContext);
-                    WorkManager.initialize(workManagerContext, new Configuration.Builder().build());
-                    CrashLogProvider.recordEvent("work_manager_initialized_on_demand");
-                    CrashLogProvider.recordEvent("work_manager_test_configuration_forced_false");
-                } catch (IllegalStateException alreadyInitialized) {
-                    // Another host component may have initialized it first. Do not
-                    // recurse through this lazy initializer while holding the lock.
-                    WorkManager.getInstance(appContext);
-                    CrashLogProvider.recordEvent("work_manager_already_initialized");
-                } catch (Throwable failure) {
-                    String detail = failure.getMessage();
-                    if (detail == null || detail.trim().isEmpty()) detail = "(no exception message)";
-                    detail = detail.replace('\n', ' ').replace('\r', ' ');
-                    if (detail.length() > 240) detail = detail.substring(0, 240);
-                    CrashLogProvider.recordEvent("work_manager_initialization_failed="
-                            + failure.getClass().getName() + ": " + detail);
-                    CrashLogProvider.recordException("WorkManager initialization failure", failure);
-                    Log.e("ElevenReaderExport", "WorkManager initialization failed: "
-                            + failure.getClass().getName() + ": " + detail, failure);
-                    throw new IllegalStateException("Could not initialize export scheduling: "
-                            + failure.getClass().getSimpleName() + ": " + detail, failure);
-                }
-                workManagerInitializationAttempted = true;
-            }
-            return WorkManager.getInstance(appContext);
-        }
-    }
 
     private OfflineAudioExportBridge() {}
 
@@ -1048,29 +954,23 @@ public final class OfflineAudioExportBridge {
     }
 
     private static void enqueueExportWork(Context context, File requestFile, String workName, boolean replace) {
-        if (Build.VERSION.SDK_INT >= 34) {
-            try {
-                scheduleUserInitiatedExport(context, requestFile, workName, replace);
-                return;
-            } catch (IOException failure) {
-                throw new IllegalStateException(failure.getMessage(), failure);
-            }
+        if (context == null || requestFile == null || !requestFile.isFile()
+                || workName == null || workName.trim().isEmpty()) {
+            throw new IllegalArgumentException("The saved export request is unavailable.");
         }
-        if (context == null || requestFile == null || !requestFile.isFile() || workName == null) return;
-        Data input = new Data.Builder()
-                .putString(PlaybackExportWorker.KEY_REQUEST_PATH, requestFile.getAbsolutePath())
-                .putString(PlaybackExportWorker.KEY_WORK_NAME, workName)
-                .build();
-        Constraints constraints = new Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build();
-        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(PlaybackExportWorker.class)
-                .setInputData(input)
-                .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
-                .build();
-        getWorkManager(context).enqueueUniqueWork(workName,
-                replace ? ExistingWorkPolicy.REPLACE : ExistingWorkPolicy.KEEP, request);
+        // The supported target is Android 14+ and uses JobScheduler's user-initiated
+        // data-transfer execution path. Do not fall back to WorkManager: its AAR
+        // resources cannot be merged reliably into a Morphe extension, and the old
+        // fallback caused a host-resource getBoolean() crash on this device.
+        if (Build.VERSION.SDK_INT < 34) {
+            throw new IllegalStateException(
+                    "Background audiobook export requires Android 14 or newer on this build.");
+        }
+        try {
+            scheduleUserInitiatedExport(context.getApplicationContext(), requestFile, workName, replace);
+        } catch (IOException failure) {
+            throw new IllegalStateException(failure.getMessage(), failure);
+        }
     }
 
     public static boolean isPlaybackServiceAvailable() {
