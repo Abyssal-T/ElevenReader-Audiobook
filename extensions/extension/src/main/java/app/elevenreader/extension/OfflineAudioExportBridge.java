@@ -679,8 +679,10 @@ public final class OfflineAudioExportBridge {
                     return method.invoke(callback, action, source);
                 }
             }
-        } catch (Throwable ignored) {
-            // Fail closed: do not crash the reader if a future app build changes this callback.
+        } catch (Throwable failure) {
+            CrashLogProvider.recordEvent("original_download_callback_failed=" + failure.getClass().getName()
+                    + ":" + String.valueOf(failure.getMessage()));
+            Log.e("ElevenReaderExport", "Original download callback failed", failure);
         }
         return unitValue();
     }
