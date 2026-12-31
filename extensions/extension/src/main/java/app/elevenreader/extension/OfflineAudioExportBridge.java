@@ -44,7 +44,7 @@ import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import java.lang.reflect.Method;
-import app.morphe.extension.shared.Utils;
+import java.lang.ref.WeakReference;
 
 /**
  * Runtime-side exporter for audio already saved by ElevenReader's own offline
@@ -60,6 +60,7 @@ public final class OfflineAudioExportBridge {
     private static final int MAX_CHAPTERS = 100000;
     private static final int COPY_BUFFER = 1024 * 1024;
     private static volatile Object currentReadMeta;
+    private static volatile WeakReference<Activity> activityReference = new WeakReference<>(null);
     private static volatile boolean lifecycleCallbacksRegistered;
     private static volatile boolean autoExportPending;
     private static volatile boolean autoExportRunning;
@@ -72,9 +73,22 @@ public final class OfflineAudioExportBridge {
 
     private OfflineAudioExportBridge() {}
 
+    /** Receives the real Activity from the target app's MainActivity lifecycle. */
+    public static void setActivity(Activity activity) {
+        if (activity == null || activity.isFinishing()) return;
+        activityReference = new WeakReference<>(activity);
+        tryAutoExport(activity);
+    }
+
+    private static Activity getCurrentActivity() {
+        Activity activity = activityReference.get();
+        return activity == null || activity.isFinishing() ? null : activity;
+    }
+
     public static void setCurrentReadMeta(Object readMeta) {
+        if (readMeta == null || !hasReadMetaShape(readMeta)) return;
         currentReadMeta = readMeta;
-        Activity activity = Utils.getActivity();
+        Activity activity = getCurrentActivity();
         registerLifecycleCallbacks(activity);
         tryAutoExport(activity);
     }
@@ -105,10 +119,7 @@ public final class OfflineAudioExportBridge {
         }
     }
 
-    public static void onActivityResumed() {
-        tryAutoExport(Utils.getActivity());
-    }
-
+    public static void onActivityResumed() {\n        tryAutoExport(getCurrentActivity());\n    }\n
     private static void tryAutoExport(Activity activity) {
         if (activity == null || activity.isFinishing() || autoExportRunning) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -155,7 +166,7 @@ public final class OfflineAudioExportBridge {
     /** Forwards normal actions, offers one-tap download-and-export, and intercepts removal. */
     public static Object dispatchDownloadAction(Object callback, Object action) {
         String actionName = action == null ? "" : action.toString();
-        Activity activity = Utils.getActivity();
+        Activity activity = getCurrentActivity();
         Object unit = unitValue();
 
         if ("DOWNLOAD".equals(actionName) && currentReadMeta != null
@@ -219,7 +230,7 @@ public final class OfflineAudioExportBridge {
         progress.setIndeterminate(false);
         progress.setCancelable(false);
         progress.show();
-        Utils.runOnBackgroundThread(() -> {
+        Thread worker = new Thread(() -> {
             try {
                 File directory = new File(activity.getFilesDir(), "elevenreader-exports");
                 File archive = exportReadMeta(activity.getApplicationContext(), readMetaForExport, directory,
@@ -263,7 +274,20 @@ public final class OfflineAudioExportBridge {
                             .setPositiveButton("OK", null).show();
                 });
             }
-        });
+        }, "ElevenReader-Audiobook-Export");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private static boolean hasReadMetaShape(Object value) {
+        try {
+            value.getClass().getMethod("getReadId");
+            value.getClass().getMethod("getOfflineReadData");
+            value.getClass().getMethod("getChapters");
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static String stringGetter(Object target, String method) {
