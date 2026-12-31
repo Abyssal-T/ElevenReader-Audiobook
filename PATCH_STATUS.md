@@ -41,17 +41,7 @@ Exact fingerprints for these methods and data accessors are recorded in the
 patch source. The earlier `EnrichedAudioChunk` fingerprints describe a related
 model but are not the actual WebSocket callback's emitted event shape.
 
-Added `PlaybackCacheArchiveExporter`. It validates complete per-chapter chunk sequences, concatenates audio chunks in order, computes chapter SHA-256 hashes, writes the schema-2 manifest, and produces the ZIP archive format accepted by `worker/assemble_offline_export.py`. This connects the patch-owned cache to the existing M4B assembly pipeline, but does not yet invoke FFmpeg or create the final M4B itself.\n\nFurther DEX tracing identified the next higher-level collection boundary:
-`ReadAloudSession$streamPage$2.emit(TextStreamEvent, Continuation)`.
-Its collector instance carries a `pageIndex` and a reference to the owning
-`ReadAloudSession`; that session has `documentId` and `voiceId` fields.
-The document reader's `DocumentReadAloudViewModel.adoptRead(ChapterContent,
-List, ...)` receives a `ChapterContent` with title, canonical URL, and
-`PartOfDocument(part, parts, words)`. Exact fingerprints for these points
-are now in `ReadAloudCaptureFingerprints.kt`. This narrows the remaining
-mapping problem to proving how document parts, session identity, and emitted
-audio/alignment events correspond across chapter transitions; no assumption
-that a page index equals a chapter index is being made.
+Added `PlaybackCacheArchiveExporter`. It validates complete per-chapter chunk sequences, concatenates audio chunks in order, computes chapter SHA-256 hashes, writes the schema-2 manifest, and produces the ZIP archive format accepted by `worker/assemble_offline_export.py`. This connects the patch-owned cache to the existing M4B assembly pipeline, but does not yet invoke FFmpeg or create the final M4B itself.\n\nThe previous investigation into `ReadAloudSession` and `DocumentReadAloudViewModel` was the wrong subsystem for the requested feature and has been removed from the implementation plan. These APIs are not part of the intended capture path.
 
 The capture bridge is still not called by ElevenReader. The remaining blocker
 is mapping the stream's read/voice/session/chapter identity and the relationship
