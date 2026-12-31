@@ -154,7 +154,7 @@ public final class OfflineAudioExportBridge {
                 } catch (Throwable failure) {
                     String detail = failure.getMessage();
                     if (detail == null || detail.trim().isEmpty()) detail = "(no exception message)";
-                    detail = detail.replace('\\n', ' ').replace('\\r', ' ');
+                    detail = detail.replace('\n', ' ').replace('\r', ' ');
                     if (detail.length() > 240) detail = detail.substring(0, 240);
                     CrashLogProvider.recordEvent("work_manager_initialization_failed="
                             + failure.getClass().getName() + ": " + detail);
