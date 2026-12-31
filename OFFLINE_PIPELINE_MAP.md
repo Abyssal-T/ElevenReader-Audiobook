@@ -22,7 +22,7 @@ Account/settings exporter row or player Download action
                                      -> update manifest
                  -> M4bAssembler
                       -> AAC-LC M4B + chapter navigation + metadata + cover
-                 -> MediaStore Downloads
+                 -> MediaStore Downloads (verify copied size + publish update)
                       -> completion notification / open action
 ```
 

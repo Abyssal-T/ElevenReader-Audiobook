@@ -14,7 +14,7 @@ The exporter uses ElevenReader's **normal playback TTS generation service**. It 
 6. As soon as a chapter's final aligned character arrives, the exporter reconstructs that chapter's MP3 at MP3 frame boundaries, verifies it, and writes a per-chapter JSON sidecar containing the title, size, chunk count, duration, and SHA-256.
 7. The manifest is refreshed in batches and at completion. Old chunk files are pruned while retaining the boundary chunk needed to split the next chapter. A process interruption therefore only requires regenerating the chapter currently in progress; already checkpointed chapters are reused after hash verification.
 8. WorkManager reports stream generation, chapter progress, assembly, and copy progress. The notification includes an approximate ETA. Cancellation preserves checkpoints; retry/resume reuses the saved request and verified chapters.
-9. `M4bAssembler` creates the final AAC-LC M4B with chapter navigation, metadata, and cover art. The file is copied to Android Downloads and a completion notification offers to open it.
+9. `M4bAssembler` creates the final AAC-LC M4B with chapter navigation, metadata, and cover art. The file is copied to Android Downloads while the MediaStore item is pending; its copied size and publish update are checked before it is exposed. A completion notification offers to open it.
 
 ## Explicitly not used
 
@@ -38,5 +38,5 @@ The app's normal playback stream remains subject to the account and service rule
 
 ## Validation state
 
-- Published v0.1.57 passed the Morphe bundle build and the 10,000-chapter M4B regression suite. It also resolves `ReadsStreamingService` from ElevenReader 1.7.42's Hilt singleton component when WorkManager recreates the process, so resumption does not depend on reopening the reader screen. The capture clone disables soundscape intent and replaces the soundscape frame sink with a no-op.
+- Published v0.1.59 passed the Morphe bundle build and the 10,000-chapter M4B regression suite. It also resolves `ReadsStreamingService` from ElevenReader 1.7.42's Hilt singleton component when WorkManager recreates the process, so resumption does not depend on reopening the reader screen. The capture clone disables soundscape intent and replaces the soundscape frame sink with a no-op.
 - Physical runtime validation on the Samsung Galaxy S23 Ultra is still required. In particular, verify the WSS hook against the installed ElevenReader build, silent capture, the Download action interception, chapter timing, process-death resume, and opening the final M4B.

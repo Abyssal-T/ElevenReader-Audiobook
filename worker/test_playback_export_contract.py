@@ -28,6 +28,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         cls.bridge = (extension / "OfflineAudioExportBridge.java").read_text(encoding="utf-8")
         cls.worker = (extension / "PlaybackExportWorker.java").read_text(encoding="utf-8")
         cls.patch = (root / "patches/src/main/kotlin/app/elevenreader/patches/OfflineAudioExportPatch.kt").read_text(encoding="utf-8")
+        cls.assembler = (extension / "M4bAssembler.java").read_text(encoding="utf-8")
 
     def test_active_export_never_uses_native_offline_pipeline(self):
         for signature in (
@@ -66,6 +67,16 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("ensurePlaybackServiceAvailable", self.worker)
         self.assertIn("postCompletionNotification", self.worker)
         self.assertIn("Result.retry()", self.worker)
+
+    def test_m4b_and_download_publication_are_verified(self):
+        copy = method_body(self.bridge, "private static Uri copyToDownloads(")
+        self.assertIn("expectedBytes", copy)
+        self.assertIn("getStatSize", copy)
+        self.assertIn("IS_PENDING", copy)
+        self.assertIn("published <= 0", copy)
+        self.assertIn("delete(uri", copy)
+        self.assertIn("FFprobe could not verify", self.assembler)
+        self.assertIn("outputChapters.length() != total", self.assembler)
 
     def test_chapters_are_checkpointed_incrementally(self):
         capture = method_body(self.bridge, "private static void captureAndExportRange(")
