@@ -46,7 +46,7 @@ public final class CrashLogProvider {
     private static final int MAX_LOG_BACKUPS = 3;
     private static volatile java.lang.Process logcatProcess;
     private static volatile Thread logcatThread;
-    private static final int MAX_DISPLAY_BYTES = 1024 * 1024;
+    private static final int MAX_DISPLAY_BYTES = 256 * 1024;
     private static volatile boolean initialized;
     private static volatile File logFile;
     private static volatile Thread.UncaughtExceptionHandler previousHandler;
@@ -293,7 +293,7 @@ public final class CrashLogProvider {
             input.readFully(bytes);
             String text = new String(bytes, StandardCharsets.UTF_8);
             if (start > 0) {
-                return "[Showing the last 1 MiB of " + length
+                return "[Showing the last 256 KiB of " + length
                         + " bytes. Save full .txt exports the complete log.]\n\n" + text;
             }
             return text.isEmpty() ? "No diagnostic log is available yet." : text;
@@ -368,13 +368,13 @@ public final class CrashLogProvider {
                         }
                     }
                     try (FileOutputStream output = new FileOutputStream(logFile, false)) {
-                        output.write(("=== CONTINUED LOG " + new Date() + "\\n")
+                        output.write(("=== CONTINUED LOG " + new Date() + "\n")
                                 .getBytes(StandardCharsets.UTF_8));
                         output.getFD().sync();
                     }
                 }
                 try (FileOutputStream output = new FileOutputStream(logFile, true)) {
-                    output.write((value + "\\n").getBytes(StandardCharsets.UTF_8));
+                    output.write((value + "\n").getBytes(StandardCharsets.UTF_8));
                     output.flush();
                     output.getFD().sync();
                 }
