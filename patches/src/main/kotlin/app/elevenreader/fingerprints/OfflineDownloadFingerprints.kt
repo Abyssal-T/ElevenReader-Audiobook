@@ -62,7 +62,7 @@ internal object AccountScreenUiFingerprint : Fingerprint(
     parameters = listOf("Lio/elevenlabs/readerapp/ui/screens/authenticated/account/AccountState;", "Lkv3;", "Lio/elevenlabs/readerapp/ui/screens/authenticated/account/AccountNavigator;", "Lds1;", "I")
 )
 
-/** Normal-generation WebSocket callback: raw JSON message, before app decoding. */
+/** Text-stream WebSocket callback. Not yet proven to be the ordinary player chapter-audio path. */
 internal object TextStreamWebSocketOnMessageFingerprint : Fingerprint(
     definingClass = "Lio/elevenlabs/data/services/TextStreamServiceImpl\$streamAttempt\$webSocket\$1;",
     name = "onMessage",
@@ -70,7 +70,7 @@ internal object TextStreamWebSocketOnMessageFingerprint : Fingerprint(
     parameters = listOf("Lokhttp3/WebSocket;", "Ljava/lang/String;")
 )
 
-/** Typed audio event emitted by the normal generation stream decoder. */
+/** Typed audio event emitted by the text-stream decoder; consumers include non-player TTS flows. */
 internal object EnrichedAudioChunkGetAudioFingerprint : Fingerprint(
     definingClass = "Lio/elevenlabs/data/model/response/EnrichedAudioChunk;",
     name = "getAudio",
@@ -108,7 +108,7 @@ internal object AlignmentGetCharDurationsMsFingerprint : Fingerprint(
     parameters = listOf()
 )
 
-/** Public Flow-producing entry point for ordinary chapter text/audio generation. */
+/** Text-stream Flow entry point; DEX call sites include ReadAloudSession and SystemTtsSynthesizer. */
 internal object TextStreamServiceStreamTextFingerprint : Fingerprint(
     definingClass = "Lio/elevenlabs/data/services/TextStreamServiceImpl;",
     name = "streamText",
@@ -120,7 +120,7 @@ internal object TextStreamServiceStreamTextFingerprint : Fingerprint(
     )
 )
 
-/** Coroutine implementation of the actual WebSocket generation attempt. */
+/** WebSocket stream attempt. Its read/session identity is not sufficient to infer a chapter index. */
 internal object TextStreamServiceStreamAttemptFingerprint : Fingerprint(
     definingClass = "Lio/elevenlabs/data/services/TextStreamServiceImpl;",
     name = "streamAttempt",
@@ -132,7 +132,7 @@ internal object TextStreamServiceStreamAttemptFingerprint : Fingerprint(
     )
 )
 
-/** Audio event created by the normal WebSocket decoder after Base64 decoding. */
+/** Audio event created by the WebSocket decoder after Base64 decoding. */
 internal object TextStreamEventAudioConstructorFingerprint : Fingerprint(
     definingClass = "Lio/elevenlabs/domain/services/TextStreamEvent\$Audio;",
     name = "<init>",
