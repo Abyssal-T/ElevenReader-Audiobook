@@ -30,20 +30,15 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         cls.patch = (root / "patches/src/main/kotlin/app/elevenreader/patches/OfflineAudioExportPatch.kt").read_text(encoding="utf-8")
         cls.assembler = (extension / "M4bAssembler.java").read_text(encoding="utf-8")
 
-    def test_work_manager_isolated_resource_context_and_manifest(self):
-        self.assertIn("private static final class WorkManagerResourceContext extends ContextWrapper", self.bridge)
-        self.assertIn("id == androidx.work.R.bool.workmanager_test_configuration", self.bridge)
-        self.assertIn("return false;", self.bridge)
-        self.assertIn("WorkManager.initialize(workManagerContext", self.bridge)
-        self.assertIn("work_manager_test_configuration_forced_false", self.bridge)
-        self.assertNotIn('document("AndroidManifest.xml")', self.patch)
-        self.assertIn('resourceXml("AndroidManifest.xml")', self.patch)
-        self.assertIn("fun ensureReceiver(name: String, configure: app.morphe.patcher.xml.XmlElement.() -> Unit)", self.patch)
-        self.assertIn("androidx.work.impl.background.systemjob.SystemJobService", self.patch)
-        self.assertIn("androidx.work.impl.foreground.SystemForegroundService", self.patch)
-        self.assertIn("androidx.work.impl.utils.ForceStopRunnable\\$BroadcastReceiver", self.patch)
-        self.assertIn("androidx.work.impl.background.systemalarm.RescheduleReceiver", self.patch)
-        self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", self.patch)
+    def test_export_scheduler_uses_uidt_without_workmanager_fallback(self):
+        enqueue = method_body(self.bridge, "private static void enqueueExportWork(")
+        self.assertIn("scheduleUserInitiatedExport", enqueue)
+        self.assertIn("Build.VERSION.SDK_INT < 34", enqueue)
+        self.assertNotIn("getWorkManager", enqueue)
+        self.assertNotIn("WorkManagerResourceContext", self.bridge)
+        self.assertNotIn("WorkManager.initialize", self.bridge)
+        self.assertIn("android.permission.RUN_USER_INITIATED_JOBS", self.patch)
+        self.assertIn("app.elevenreader.extension.PlaybackExportJobService", self.patch)
         self.assertIn("android.permission.BIND_JOB_SERVICE", self.patch)
 
     def test_only_one_export_pipeline_can_mutate_shared_checkpoints_at_a_time(self):
