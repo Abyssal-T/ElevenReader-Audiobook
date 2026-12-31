@@ -69,13 +69,13 @@ def make_many_chapter_archive(path: Path, count: int) -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         audio = root / "chapter.wav"
-        make_wav(audio, 440, frame_count=240)  # 10 ms x 3,000 = 30 seconds.
+        make_wav(audio, 440, frame_count=240)  # One short, valid audio sample per chapter keeps the stress test fast.
         digest = sha256_file(audio)
         size = audio.stat().st_size
         properties = [
             "schema=2",
             f"bookTitle={base64.b64encode(f'{count:,} chapter test'.encode()).decode()}",
-            "readId=test-read-3000",
+            f"readId=test-read-{count}",
             "voiceId=test-voice",
             f"totalChapters={count}",
             f"completedCount={count}",
