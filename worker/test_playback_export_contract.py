@@ -221,6 +221,17 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("FFprobe could not verify", self.assembler)
         self.assertIn("outputChapters.length() != total", self.assembler)
 
+    def test_audio_trimming_prefers_explicit_character_start_times(self):
+        chapter = method_body(self.bridge, "private static ChapterResult exportChapter(")
+        boundary = method_body(self.bridge, "private static long alignedBoundaryMs(")
+        self.assertIn('findAlignmentArray(alignment, "charStartTimesMs")', boundary)
+        self.assertIn("starts.getLong(charIndex)", boundary)
+        self.assertIn("alignedDurationMs(durations, 0, charIndex)", boundary)
+        self.assertIn("alignedBoundaryMs(alignment, durations, fromChar)", chapter)
+        self.assertIn("alignedBoundaryMs(alignment, durations, toChar)", chapter)
+        self.assertIn("frameIndex.byteOffsetAtMillis(fromTimeMs)", chapter)
+        self.assertIn("frameIndex.byteOffsetAtMillis(toTimeMs)", chapter)
+
     def test_chapters_are_checkpointed_incrementally(self):
         capture = method_body(self.bridge, "private static void captureAndExportRange(")
         self.assertIn("exportChapter", capture)
