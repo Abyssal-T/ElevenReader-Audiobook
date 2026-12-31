@@ -29,8 +29,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * On-device M4B assembler for verified chapter files produced by ElevenReader's
- * normal offline TTS download path. Audio remains in the app-private checkpoint
+ * On-device M4B assembler for verified chapter files captured from ElevenReader's
+ * normal playback streaming service. Audio remains in the app-private checkpoint
  * directory until the finished M4B has been verified and copied to Downloads.
  */
 public final class M4bAssembler {

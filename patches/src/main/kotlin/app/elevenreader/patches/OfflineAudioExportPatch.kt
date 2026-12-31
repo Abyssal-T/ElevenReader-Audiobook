@@ -43,11 +43,34 @@ private object ElevenReaderMainActivityOnCreateFingerprint : Fingerprint(
     },
 )
 
+
+private object PlayerViewModelLoadChapterContentsFingerprint : Fingerprint(
+    custom = { method, classDef ->
+        classDef.type == "Lio/elevenlabs/readerapp/ui/screens/authenticated/player/PlayerViewModel;" &&
+            method.name == "loadChapterContents" &&
+            method.parameterTypes == listOf(
+                "Ljava/lang/String;", "Ljava/util/List;", "Ljava/util/Set;", "Ljz1;"
+            ) &&
+            method.returnType == "Ljava/lang/Object;"
+    },
+)
+
+private object WssStreamingSessionChunkEmitFingerprint : Fingerprint(
+    custom = { method, classDef ->
+        classDef.type == "Lio/elevenlabs/data/services/WssStreamingSession\$1\$4;" &&
+            method.name == "emit" &&
+            method.parameterTypes == listOf(
+                "Lio/elevenlabs/data/model/response/EnrichedAudioChunk;", "Ljz1;"
+            ) &&
+            method.returnType == "Ljava/lang/Object;"
+    },
+)
+
 private val elevenReaderExtensionPatch = sharedExtensionPatch("extension")
 
 val offlineAudioExportPatch = patch(
     name = "Export offline audiobook",
-    description = "Adds resumable whole-book export for audio already downloaded by ElevenReader."
+    description = "Captures ElevenReader's normal playback stream and assembles resumable M4B audiobooks on-device."
 ) {
     compatibleWith(COMPATIBILITY_ELEVEN_READER)
     dependsOn(elevenReaderExtensionPatch)
@@ -132,6 +155,24 @@ val offlineAudioExportPatch = patch(
             0,
             """
                 invoke-static {}, $EXPORT_BRIDGE->showSettingsDiagnosticsEntry()V
+            """
+        )
+
+        // Capture the app-owned normal playback service. The exporter clones it so
+        // its alignment/session state cannot disturb the visible player.
+        PlayerViewModelLoadChapterContentsFingerprint.method.addInstructions(
+            0,
+            """
+                invoke-static { p0 }, $EXPORT_BRIDGE->capturePlayerViewModel(Ljava/lang/Object;)V
+            """
+        )
+
+        // Capture enriched MP3 + character-alignment events only for the tagged,
+        // patch-owned streaming sessions. Ordinary player streams are untouched.
+        WssStreamingSessionChunkEmitFingerprint.method.addInstructions(
+            0,
+            """
+                invoke-static { p0, p1 }, $EXPORT_BRIDGE->captureEnrichedAudioChunk(Ljava/lang/Object;Ljava/lang/Object;)V
             """
         )
 
