@@ -48,6 +48,19 @@ val offlineAudioExportPatch = patch(
             0,
             """
                 invoke-static { p1 }, $CRASH_LOGGER->initialize(Landroid/content/Context;)V
+                const-string v0, "before_pairip_license"
+                invoke-static { v0 }, $CRASH_LOGGER->checkpoint(Ljava/lang/String;)V
+            """
+        )
+
+        // Record a second checkpoint immediately after PairIP's original
+        // checkLicense invocation. If it never appears, the process stopped
+        // during that call. The original licensing call is not modified.
+        ElevenReaderApplicationAttachBaseContextFingerprint.method.addInstructions(
+            2,
+            """
+                const-string v0, "after_pairip_license"
+                invoke-static { v0 }, $CRASH_LOGGER->checkpoint(Ljava/lang/String;)V
             """
         )
 
