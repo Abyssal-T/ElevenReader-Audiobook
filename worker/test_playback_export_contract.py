@@ -41,7 +41,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("fun ensureReceiver(name: String, configure: app.morphe.patcher.xml.XmlElement.() -> Unit)", self.patch)
         self.assertIn("androidx.work.impl.background.systemjob.SystemJobService", self.patch)
         self.assertIn("androidx.work.impl.foreground.SystemForegroundService", self.patch)
-        self.assertIn("androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver", self.patch)
+        self.assertIn("androidx.work.impl.utils.ForceStopRunnable\\$BroadcastReceiver", self.patch)
         self.assertIn("androidx.work.impl.background.systemalarm.RescheduleReceiver", self.patch)
         self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", self.patch)
         self.assertIn("android.permission.BIND_JOB_SERVICE", self.patch)

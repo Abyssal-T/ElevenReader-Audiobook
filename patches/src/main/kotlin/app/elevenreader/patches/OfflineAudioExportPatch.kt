@@ -129,7 +129,7 @@ val offlineAudioExportPatch = patch(
                 setAttribute("android:directBootAware", "false")
                 setAttribute("android:foregroundServiceType", "dataSync")
             }
-            ensureReceiver("androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver") {
+            ensureReceiver("androidx.work.impl.utils.ForceStopRunnable\$BroadcastReceiver") {
                 setAttribute("android:enabled", "true")
                 setAttribute("android:exported", "false")
                 setAttribute("android:directBootAware", "false")
