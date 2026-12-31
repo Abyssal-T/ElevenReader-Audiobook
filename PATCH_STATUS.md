@@ -73,3 +73,7 @@ no automatic chapter completion/identity mapping, no integrated M4B job
 from the patch-owned cache, and no end-to-end playable M4B test. The latest
 worker regression job passed; the Morphe bundle build is still running.
 Target-device validation is not claimed.
+
+## Offline pipeline replacement investigation
+
+A structural DEX map of the ElevenReader 1.7.42 offline flow is now documented in `OFFLINE_PIPELINE_MAP.md`. It maps the player action, `DownloadReadUseCaseImpl`, `OfflineReadsServiceImpl`, WorkManager worker, `OfflineReadsDownloader`, DAO state, streamed chapter response processing, and the client quota/paywall presentation layer. The map distinguishes removable client UI/policy from server-returned entitlement/quota errors. The client replacement and mode selector are not implemented yet; the endpoint schemas and critical worker bytecode branches still require instruction-level validation before replacing the native worker.
