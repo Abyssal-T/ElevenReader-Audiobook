@@ -482,7 +482,7 @@ public final class CrashLogProvider {
         // An opaque URI has no leading slash in its scheme-specific part. Treat
         // the first segment as an authority only when it is a plausible host.
         if (encodedPart.startsWith("/") || encodedPart.startsWith("//")
-                || encodedPart.matches(".*\\\\s+.*")) {
+                || encodedPart.matches(".*\\s+.*")) {
             inspectStreamingUriArgument(original);
             return original;
         }
