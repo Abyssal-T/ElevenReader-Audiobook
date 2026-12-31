@@ -803,7 +803,8 @@ public final class OfflineAudioExportBridge {
             }
             if (progressListener != null) progressListener.onProgress(0, chapters.length());
             return exportOfflineBook(context, readId, voiceId, title, author, narrator,
-                    language, genre, publicationDate, description, coverUrl, chapters, outputDirectory, progressListener);
+                    language, genre, publicationDate, description, coverUrl, chapters,
+                    outputDirectory, progressListener, cancelSignal);
         } catch (IOException | JSONException failure) {
             throw failure;
         } catch (ReflectiveOperationException | ClassCastException failure) {
@@ -826,6 +827,28 @@ public final class OfflineAudioExportBridge {
             JSONArray chapters,
             File outputDirectory,
             ExportProgressListener progressListener
+    ) throws IOException, JSONException {
+        return exportOfflineBook(context, readId, voiceId, bookTitle, author, narrator,
+                language, genre, publicationDate, description, coverUrl, chapters,
+                outputDirectory, progressListener, null);
+    }
+
+    private static File exportOfflineBook(
+            Context context,
+            String readId,
+            String voiceId,
+            String bookTitle,
+            String author,
+            String narrator,
+            String language,
+            String genre,
+            String publicationDate,
+            String description,
+            String coverUrl,
+            JSONArray chapters,
+            File outputDirectory,
+            ExportProgressListener progressListener,
+            AtomicBoolean cancelSignal
     ) throws IOException, JSONException {
         if (context == null) throw new IllegalArgumentException("Context is required.");
         requireSafeSegment(readId, "readId");
