@@ -74,6 +74,7 @@ public final class OfflineAudioExportBridge {
     private static final String PREF_PAUSED = "paused";
     private static final String PREF_PAUSED_READ_ID = "paused_read_id";
     private static final String PREF_PAUSED_VOICE_ID = "paused_voice_id";
+    private static final String PREF_AUTO_EXPORT = "auto_export_enabled";
 
     private OfflineAudioExportBridge() {}
 
@@ -137,7 +138,8 @@ public final class OfflineAudioExportBridge {
             autoExportReadId = preferences.getString(PREF_READ_ID, null);
             autoExportVoiceId = preferences.getString(PREF_VOICE_ID, null);
         }
-        if (autoExportPending && !isPausedFor(preferences, autoExportReadId, autoExportVoiceId)
+        if (preferences.getBoolean(PREF_AUTO_EXPORT, true)
+                && autoExportPending && !isPausedFor(preferences, autoExportReadId, autoExportVoiceId)
                 && currentReadMeta != null
                 && sameRead(autoExportReadId, currentReadMeta) && isOfflineReady(currentReadMeta)) {
             String actualVoiceId = voiceIdOf(currentReadMeta);
@@ -386,7 +388,7 @@ public final class OfflineAudioExportBridge {
                 if (root.findViewById(entryId) != null) return;
                 android.widget.TextView entry = new android.widget.TextView(activity);
                 entry.setId(entryId);
-                entry.setText("Patch diagnostics  ·  Logs & crash report");
+                entry.setText("Patch settings  ·  M4B export & diagnostics");
                 entry.setTextColor(android.graphics.Color.WHITE);
                 entry.setTextSize(14f);
                 entry.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -399,7 +401,7 @@ public final class OfflineAudioExportBridge {
                     setCornerRadius(24f);
                 }});
                 entry.setElevation(12f);
-                entry.setOnClickListener(v -> showDiagnostics(activity));
+                entry.setOnClickListener(v -> showPatchSettings(activity));
                 android.widget.FrameLayout.LayoutParams params =
                         new android.widget.FrameLayout.LayoutParams(
                                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -414,12 +416,38 @@ public final class OfflineAudioExportBridge {
         });
     }
 
-    private static void showDiagnostics(Activity activity) {
+    private static void showPatchSettings(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
         new AlertDialog.Builder(activity)
-                .setTitle("ElevenReader patch diagnostics")
-                .setMessage("The diagnostic log records patch events and uncaught crashes. It does not contain your account password or authentication tokens.")
-                .setPositiveButton("Share debug log", (dialog, which) -> CrashLogProvider.shareLog(activity))
+                .setTitle("ElevenReader patch settings")
+                .setItems(new String[]{"M4B export mode", "Share debug log"}, (dialog, which) -> {
+                    if (which == 0) showExportModeDialog(activity);
+                    else if (which == 1) CrashLogProvider.shareLog(activity);
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private static void showExportModeDialog(Activity activity) {
+        if (activity == null || activity.isFinishing()) return;
+        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean automatic = preferences.getBoolean(PREF_AUTO_EXPORT, true);
+        String[] modes = {
+                "Automatic — export when the native offline download is ready",
+                "Manual — export when I choose Create / resume M4B"
+        };
+        new AlertDialog.Builder(activity)
+                .setTitle("M4B export mode")
+                .setMessage("Both modes use ElevenReader's normal server-backed TTS download and respect its account and quota restrictions. Manual mode only controls when local M4B assembly starts; it does not generate audio or bypass quotas.")
+                .setSingleChoiceItems(modes, automatic ? 0 : 1, (dialog, which) -> {
+                    boolean enabled = which == 0;
+                    preferences.edit().putBoolean(PREF_AUTO_EXPORT, enabled).apply();
+                    dialog.dismiss();
+                    android.widget.Toast.makeText(activity,
+                            enabled ? "Automatic M4B export enabled" : "Manual M4B export enabled",
+                            android.widget.Toast.LENGTH_SHORT).show();
+                    if (enabled) tryAutoExport(activity);
+                })
                 .setNegativeButton("Close", null)
                 .show();
     }
