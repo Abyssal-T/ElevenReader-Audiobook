@@ -995,6 +995,7 @@ public final class OfflineAudioExportBridge {
                 .putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
                 .putBoolean(PREF_UIDT_RUNNING, false)
                 .putLong(PREF_UIDT_HEARTBEAT, 0L)
+                .putInt(PREF_UIDT_PROCESS_ID, -1)
                 .putString(PREF_UIDT_STATE, "ENQUEUED")
                 .putString(PREF_UIDT_STAGE, "Waiting for network")
                 .remove(PREF_UIDT_ERROR)
@@ -1019,6 +1020,7 @@ public final class OfflineAudioExportBridge {
         preferences.edit().putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
                 .putBoolean(PREF_UIDT_RUNNING, false)
                 .putLong(PREF_UIDT_HEARTBEAT, 0L)
+                .putInt(PREF_UIDT_PROCESS_ID, -1)
                 .putString(PREF_UIDT_STATE, "PAUSED")
                 .putString(PREF_UIDT_STAGE, "Export paused; verified chapters are kept.")
                 .commit();
