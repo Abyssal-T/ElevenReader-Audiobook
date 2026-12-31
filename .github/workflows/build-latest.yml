@@ -164,7 +164,7 @@ jobs:
               b"app/elevenreader/extension/PlaybackExportCancelReceiver": "export notification cancel receiver",
               b"app/elevenreader/extension/PlaybackExportWorker": "legacy WorkManager fallback worker",
               b"app/elevenreader/extension/M4bAssembler": "M4B assembler",
-              b"app/elevenreader/extension/OfflineAudioExportBridge$WorkManagerResourceContext": "WorkManager resource context",
+              b"app/elevenreader/extension/OfflineAudioExportBridge": "playback export bridge",
               b"androidx/work/WorkManager": "WorkManager runtime",
               b"com/arthenica/ffmpegkit/FFmpegKit": "FFmpegKit runtime",
           }
@@ -209,7 +209,7 @@ jobs:
               missing.append("FFprobe execution API (FFprobeKit or inlined FFprobeSession/ffprobeExecute)")
           if missing:
               raise SystemExit("Extension bytecode is missing required runtime classes: " + ", ".join(missing))
-          print(f"Verified {len(bytecode_blobs)} class/DEX payload(s) contain all exporter, scheduler, WorkManager, and FFmpegKit classes.")
+          print(f"Verified {len(bytecode_blobs)} class/DEX payload(s) contain all exporter, scheduler, and FFmpegKit classes.")
           PY
 
       - name: Verify FFmpegKit native libraries are packaged with the patch
