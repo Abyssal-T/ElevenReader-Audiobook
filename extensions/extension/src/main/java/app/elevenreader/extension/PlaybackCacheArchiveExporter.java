@@ -103,7 +103,18 @@ public final class PlaybackCacheArchiveExporter {
                 if (!PlaybackAudioChunkCache.isChapterComplete(chunks)) {
                     throw new IOException("chapter " + chapter.index + " has missing or unfinished audio chunks");
                 }
-                String filename = String.format(Locale.ROOT, "chapter-%06d.mp3", chapter.index);
+                String format = chunks[0].audioFormat == null ? "unknown" : chunks[0].audioFormat;
+                for (PlaybackAudioChunkCache.StoredChunk chunk : chunks) {
+                    if (!"unknown".equals(chunk.audioFormat) && !"unknown".equals(format)
+                            && !format.equals(chunk.audioFormat)) {
+                        throw new IOException("chapter " + chapter.index + " contains mixed audio formats; refusing unsafe concatenation");
+                    }
+                    if ("unknown".equals(format) && !"unknown".equals(chunk.audioFormat)) format = chunk.audioFormat;
+                }
+                String extension = "mp3".equals(format) || "aac".equals(format) || "m4a".equals(format)
+                        || "ogg".equals(format) || "flac".equals(format) || "wav".equals(format)
+                        || "webm".equals(format) ? format : "audio";
+                String filename = String.format(Locale.ROOT, "chapter-%06d.%s", chapter.index, extension);
                 ZipEntry audioEntry = new ZipEntry(filename);
                 audioEntry.setTime(0L);
                 zip.putNextEntry(audioEntry);
