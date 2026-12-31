@@ -585,9 +585,12 @@ public final class OfflineAudioExportBridge {
         return streamingServiceRef != null;
     }
 
-    public static void markExportPaused(Context context, String readId, String voiceId) {
+        public static void markExportPaused(Context context, String readId, String voiceId) {
         if (context == null) return;
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (readId == null) readId = preferences.getString(PREF_READ_ID, null);
+        if (voiceId == null) voiceId = preferences.getString(PREF_VOICE_ID, null);
+        preferences.edit()
                 .putBoolean(PREF_PAUSED, true)
                 .putString(PREF_PAUSED_READ_ID, readId)
                 .putString(PREF_PAUSED_VOICE_ID, voiceId)
@@ -643,10 +646,13 @@ public final class OfflineAudioExportBridge {
                 (copied, total) -> {
                     if (progressListener != null) progressListener.onCopyProgress(copied, total);
                 });
-        if (downloadsUri != null) cleanupPrivateWorkspace(chapterDirectory, m4b);
+        if (downloadsUri == null) {
+            throw new IOException("M4B assembly completed, but Android could not save it to Downloads. The private checkpoint was kept for retry.");
+        }
+        cleanupPrivateWorkspace(chapterDirectory, m4b);
         clearPendingExport(context);
         requestFile.delete();
-        return downloadsUri == null ? Uri.fromFile(m4b) : downloadsUri;
+        return downloadsUri;
     }
 
     private static void showExportChoices(Activity activity) {

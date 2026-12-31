@@ -41,7 +41,12 @@ public final class PlaybackExportWorker extends Worker {
         AtomicBoolean cancelled = new AtomicBoolean(false);
         cancelSignal = cancelled;
         try {
-            setForegroundAsync(foregroundInfo("Starting playback capture", 0, 0)).get(20, TimeUnit.SECONDS);
+            try {
+                setForegroundAsync(foregroundInfo("Starting playback capture", 0, 0)).get(20, TimeUnit.SECONDS);
+            } catch (Throwable notificationFailure) {
+                CrashLogProvider.recordEvent("export_foreground_notification_unavailable="
+                        + notificationFailure.getClass().getSimpleName());
+            }
             Uri output = OfflineAudioExportBridge.runExportRequest(
                     getApplicationContext(), new File(path), new OfflineAudioExportBridge.ExportProgressListener() {
                         @Override public void onProgress(int completed, int total) {
