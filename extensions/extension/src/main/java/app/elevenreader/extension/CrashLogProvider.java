@@ -266,7 +266,7 @@ public final class CrashLogProvider {
                 if (backup.exists() && !backup.delete()) success = false;
             }
             try (FileOutputStream output = new FileOutputStream(logFile, false)) {
-                output.write(("=== LOG CLEARED " + new Date() + " ===\\n")
+                output.write(("=== LOG CLEARED " + new Date() + " ===\n")
                         .getBytes(StandardCharsets.UTF_8));
                 output.getFD().sync();
             } catch (Throwable failure) {
