@@ -6,7 +6,6 @@ import app.elevenreader.fingerprints.PlayerActionsDownloadTileFingerprint
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.patch
-import app.morphe.patches.all.misc.extension.activityOnCreateExtensionHook
 import app.morphe.patches.all.misc.extension.sharedExtensionPatch
 
 private const val EXPORT_BRIDGE =
@@ -30,10 +29,10 @@ private object ElevenReaderApplicationAttachBaseContextFingerprint : Fingerprint
     },
 )
 
-private val elevenReaderExtensionPatch = sharedExtensionPatch(
-    "extension",
-    activityOnCreateExtensionHook("Lio/elevenlabs/readerapp/MainActivity;")
-)
+// Load the extension payload without injecting the generic Utils.setContext() lifecycle hook.
+// The previous hook crashes ElevenReader 1.7.42 during MainActivity.onCreate with
+// InstantiationError: k. Add a target-specific context handoff after the bootstrap is fixed.
+private val elevenReaderExtensionPatch = sharedExtensionPatch("extension")
 
 val offlineAudioExportPatch = patch(
     name = "Export offline audiobook",
