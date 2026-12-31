@@ -4,6 +4,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.content.Intent;
+import android.app.PendingIntent;
 import android.content.pm.ServiceInfo;
 import android.net.Uri;
 import android.os.Build;
@@ -62,6 +64,13 @@ public final class PlaybackExportWorker extends Worker {
                         @Override public void onStage(String stage) {
                             updateForeground(stage, 0, 0);
                         }
+                        @Override public void onRangeStarted(long total) {
+                            rangeStartedAtMs = System.currentTimeMillis();
+                            rangeBaseCaptured = 0L;
+                            rangeTotal = total;
+                            lastRangeCaptured = 0L;
+                            updateForeground("Generating playback audio 0%", 0, 100);
+                        }
                         @Override public void onRangeProgress(long captured, long total) {
                             updateRangeProgress(captured, total);
                         }
@@ -75,6 +84,7 @@ public final class PlaybackExportWorker extends Worker {
                             }
                         }
                     }, cancelled);
+            postCompletionNotification(output);
             return Result.success(new Data.Builder().putString("output_uri", output == null ? "" : output.toString())
                     .putString(KEY_WORK_NAME, workName == null ? "" : workName).build());
         } catch (Throwable failure) {
@@ -83,7 +93,10 @@ public final class PlaybackExportWorker extends Worker {
             if (message.contains("not initialized") || message.contains("not available yet")) {
                 return Result.retry();
             }
-            OfflineAudioExportBridge.markExportPaused(getApplicationContext(),
+            if (failure instanceof java.io.IOException && !isPermanentFailure(message)) {
+                return Result.retry();
+            }
+            OfflineAudioExportBridge.markExportPaused(getApplicationContext(), new File(path),
                     getInputData().getString("read_id"), getInputData().getString("voice_id"));
             return Result.failure(new Data.Builder().putString("error", message).build());
         } finally {
@@ -96,6 +109,40 @@ public final class PlaybackExportWorker extends Worker {
         AtomicBoolean current = cancelSignal;
         if (current != null) current.set(true);
         super.onStopped();
+    }
+
+    private static boolean isPermanentFailure(String message) {
+        String value = message == null ? "" : message.toLowerCase(java.util.Locale.ROOT);
+        return value.contains("drm") || value.contains("invalid") || value.contains("required")
+                || value.contains("select at least") || value.contains("could not create")
+                || value.contains("missing export request") || value.contains("not contiguous")
+                || value.contains("could not save it to downloads") || value.contains("no space left")
+                || value.contains("permission denied") || value.contains("ffmpeg") || value.contains("m4b assembly");
+    }
+
+    private void postCompletionNotification(Uri output) {
+        if (output == null) return;
+        Context context = getApplicationContext();
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) return;
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(new NotificationChannel(
+                    CHANNEL_ID, "Audiobook export", NotificationManager.IMPORTANCE_LOW));
+        }
+        Intent open = new Intent(Intent.ACTION_VIEW);
+        open.setDataAndType(output, "audio/mp4");
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        PendingIntent pending = PendingIntent.getActivity(context, NOTIFICATION_ID + 1, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(context, CHANNEL_ID) : new Notification.Builder(context);
+        builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("M4B audiobook saved")
+                .setContentText("Tap to open the audiobook from Downloads.")
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .setSilent(true);
+        manager.notify(NOTIFICATION_ID + 1, builder.build());
     }
 
     private void updateRangeProgress(long captured, long total) {
