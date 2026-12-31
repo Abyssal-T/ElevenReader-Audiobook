@@ -164,6 +164,12 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("captureEnrichedAudioChunk", self.patch)
         self.assertIn("ReadsStreamingService", self.bridge)
         self.assertIn("streamingServiceRef", self.bridge)
+        capture = method_body(self.bridge, "private static void captureAndExportRange(")
+        self.assertLess(capture.index('open.invoke(service, readId, sessionStart, voiceId)'),
+                        capture.index('setFieldValue(session, "tag", tag)'))
+        self.assertLess(capture.index('setFieldValue(session, "tag", tag)'),
+                        capture.index("getNextChunk.invoke(session)"))
+        self.assertIn("playback_capture_identity_bound", capture)
 
     def test_background_capture_is_silent_and_recoverable(self):
         clone = method_body(self.bridge, "private static Object cloneStreamingService(")
