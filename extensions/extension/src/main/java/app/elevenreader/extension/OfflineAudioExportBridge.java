@@ -154,12 +154,12 @@ public final class OfflineAudioExportBridge {
                 } catch (Throwable unavailable) {
                     CrashLogProvider.recordEvent("work_manager_initialization_failed="
                             + unavailable.getClass().getSimpleName());
-                    throw unavailable;
+                    throw new IllegalStateException("WorkManager remains unavailable after initialization.", unavailable);
                 }
             } catch (Throwable failure) {
                 CrashLogProvider.recordEvent("work_manager_initialization_failed="
                         + failure.getClass().getSimpleName());
-                throw failure;
+                throw new IllegalStateException("Could not initialize WorkManager.", failure);
             }
             workManagerInitializationAttempted = true;
         }
