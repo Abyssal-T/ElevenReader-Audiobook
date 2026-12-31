@@ -1,73 +1,49 @@
 # ElevenReader Audiobook
 
-Morphe patch project targeting ElevenReader **1.7.42**.
+Morphe patch project targeting ElevenReader 1.7.42 (io.elevenlabs.readerapp).
 
-The intended feature is a player-integrated, resumable export of audio that the
-signed-in account has legitimately downloaded using ElevenReader's existing
-offline-download functionality. The final output target is a chaptered M4B
-with book metadata and cover art.
-
-## Current status
-
-This repository contains the Morphe patch, runtime extension, player-action integration, alignment-aware chapter exporter, and local M4B assembly worker. The latest CI run passes the exporter regression suite and builds the Morphe bundle. The patch still needs to be applied to the exact target APK and tested on-device. The app exports a chapter archive; Termux performs the final local M4B conversion. Direct in-app M4B assembly is not included.
-
-See [PATCH_STATUS.md](PATCH_STATUS.md) for verified decompilation findings,
-current integration details, and remaining validation.
+The goal is straightforward: use the chapter audio ElevenReader already generates and makes available through its normal offline TTS download flow, then assemble those files into one chaptered M4B on the Android device.
 
 ## Current implementation
 
-- Reads the app's existing `files/audiodata-v1/{readId}/{voiceId}` cache only.
-- Selects overlapping chunk JSON files by absolute character position and trims each MP3 chunk using ElevenReader's own 26.122 ms / 417-byte alignment rule.
-- Decodes the stored MP3 payloads and writes chapter MP3s without changing playback speed or pitch.
-- Requires the chapter to be marked ready by ElevenReader and rejects DRM-protected chapters.
-- Verifies chapter output with SHA-256 and checkpoints completed chapters in an atomic manifest.
-- Processes a whole book serially with one selected voice and resumes verified chapters after interruption.
-- Preserves book title, author, narrator, genre, publication date, description, language, and available cover art in the final M4B.
-- Uses a streaming ZIP64-compatible archive path and cleans private staging files after a verified Downloads copy.
+- Reuses ElevenReader's normal account-backed TTS conversion, offline download, eligibility, and quota behavior. The patch does not bypass server restrictions.
+- Waits for the native offline read to reach READY; it does not replace ElevenReader's WorkManager downloader or make a second generation request.
+- Reads the app-private chapter audio cache for the selected read and voice. DRM-protected media audiobooks are rejected; protected HLS/DRM media is not extracted.
+- Uses ElevenReader's character-alignment data to split MP3 audio at chapter boundaries and calculate chapter durations.
+- Verifies each chapter with size and SHA-256 checkpoints in a schema-3 manifest. Completed chapters can be reused after interruption.
+- Assembles directly from the saved chapter files—no intermediate full-book ZIP copy—using the bundled FFmpegKit Android runtime.
+- Produces an AAC-LC M4B at 96 kb/s, mono, 24 kHz, with chapter navigation, available cover art, and book metadata.
+- Runs assembly off the UI thread, reports FFmpeg progress, supports cancellation, and keeps verified chapter checkpoints when cancelled or interrupted.
+- Verifies the finished M4B with FFprobe before copying it to Downloads and opening the Android share sheet.
 
-The player patch adds a **Download & export** choice to the existing download action. It still calls ElevenReader's original offline downloader, persists the selected read and voice, and automatically exports when the book reaches READY. Pending requests survive process restarts and are rechecked when the app returns to the foreground. Tapping an already-downloaded book offers Export / Remove / Cancel. The runtime collector uses ElevenReader's character-alignment arrays to trim MP3 chunks at chapter boundaries and refuses incomplete alignment coverage.
+The actual TTS model is not bundled in this patch. ElevenReader continues to generate the audio using its own service and normal account permissions; this project assembles the audio that the app has already downloaded.
 
-## Latest Morphe candidate
+## Latest published bundle
 
-The latest published bundle is available at [release v0.1.13](https://github.com/Abyssal-T/ElevenReader-Audiobook/releases/tag/v0.1.13). Download `patches-0.1.13.mpp` and import it with Morphe Manager. The CI build validates the patch bundle and local M4B worker; it does not replace testing against the exact ElevenReader APK on-device.
+[Release v0.1.33](https://github.com/Abyssal-T/ElevenReader-Audiobook/releases/tag/v0.1.33)
 
-## Installation note
+Download patches-0.1.33.mpp and import it with Morphe Manager. The bundle includes the FFmpegKit Java runtime and the matching Android native libraries; the patch injects the native libraries into the patched APK's ABI folders. It is a Morphe patch bundle, not a prepatched APK.
 
-Morphe modifies the APK and signs the patched build. Android normally will not
-install that build as an update over the Play Store-signed ElevenReader app.
-If Morphe Manager requires uninstalling the original first, app-private offline
-downloads may be erased. Keep the original EPUBs and be prepared to download
-them again after installing the patched build.
+## Validation status
+
+The latest CI run passed:
+- Morphe bundle build and Android API checks.
+- Python/FFmpeg worker regression tests, including large chapter-count coverage.
+
+The target APK has not yet been installed and exercised on a physical device. Runtime checks still needed include native-library loading, a real ElevenReader offline TTS download, chapter timing/audio playback, cancellation/resume after process death, and final M4B playback/navigation in audiobook players. A successful CI build is not proof of those device behaviors.
+
+## Install notes
+
+Morphe modifies and re-signs the APK. Android normally will not install that build as an update over the Play Store-signed ElevenReader app. If Morphe Manager requires uninstalling the original first, app-private offline downloads may be erased. Keep the original EPUBs and be prepared to download them again after installing the patched build.
 
 ## Build
 
-The workflow uses Java 21 and Gradle 9.9.4. It is configured to build the
-Morphe bundle on pushes to `main`.
+The GitHub Actions workflow builds the Morphe bundle on pushes to main using Java 21 and Gradle 9.9.4. The worker scripts under worker/ remain as a desktop/Termux test and recovery path; Termux is not required for the in-app M4B assembly.
 
-## Scope
+## Scope and restrictions
 
-- Reuse ElevenReader's existing download eligibility, account, quota, and
-  offline-download flow.
-- Preserve chapter order and alignment data.
-- Resume export from already completed local chapter downloads.
-- Do not bypass DRM, paywalls, credits, quotas, or server-side restrictions.
-
-## Android M4B conversion
-
-The current player patch exports a `.elevenexport.zip` archive. For on-device
-conversion, install Termux from F-Droid, grant shared-storage access with
-`termux-setup-storage`, then run the helper. It clones the worker repository
-automatically if needed:
-
-```sh
-termux-setup-storage
-curl -fsSL https://raw.githubusercontent.com/Abyssal-T/ElevenReader-Audiobook/main/worker/termux-assemble.sh | bash -s -- ~/storage/downloads/BOOK.elevenexport.zip
-```
-
-The helper installs Termux's local Python and FFmpeg packages if needed and
-writes the M4B beside the source archive. The assembler has been tested with
-3,000 chapter entries, embeds chapter navigation and available cover art, and
-preserves book metadata. Set `BITRATE=64k` for smaller files or use the default
-`96k`. To delete the ZIP after the M4B has been successfully verified, run
-`curl -fsSL https://raw.githubusercontent.com/Abyssal-T/ElevenReader-Audiobook/main/worker/termux-assemble.sh | DELETE_ARCHIVE_AFTER_SUCCESS=1 bash -s -- ~/storage/downloads/BOOK.elevenexport.zip`.
-No cloud TTS or paid service is involved.
+- One selected ElevenReader voice per exported book.
+- No extra cloud TTS provider or local TTS model.
+- No DRM/HLS extraction or DRM bypass.
+- No client-side quota bypass; server-side entitlement and usage restrictions remain in force.
+- Chapter files stay in app-private storage until the verified M4B has been copied to Downloads.
