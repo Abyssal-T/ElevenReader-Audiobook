@@ -7,10 +7,14 @@ import app.elevenreader.fingerprints.PlayerActionsDownloadTileFingerprint
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.patch.resourceFile
+import app.morphe.patcher.patch.listApkEntries
 import app.morphe.patches.all.misc.extension.sharedExtensionPatch
 
 private const val EXPORT_BRIDGE =
     "Lapp/elevenreader/extension/OfflineAudioExportBridge;"
+
+private class NativeLibraryResourceAnchor
 
 private const val CRASH_LOGGER =
     "Lapp/elevenreader/extension/CrashLogProvider;"
