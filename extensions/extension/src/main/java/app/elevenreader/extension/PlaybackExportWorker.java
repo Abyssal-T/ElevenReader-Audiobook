@@ -71,13 +71,6 @@ public final class PlaybackExportWorker extends Worker {
                             lastRangeCaptured = 0L;
                             updateForeground("Generating playback audio 0%", 0, 100);
                         }
-                        @Override public void onRangeStarted(long total) {
-                            rangeStartedAtMs = System.currentTimeMillis();
-                            rangeBaseCaptured = 0L;
-                            rangeTotal = total;
-                            lastRangeCaptured = 0L;
-                            updateForeground("Generating playback audio 0%", 0, 100);
-                        }
                         @Override public void onRangeProgress(long captured, long total) {
                             updateRangeProgress(captured, total);
                         }
@@ -147,8 +140,7 @@ public final class PlaybackExportWorker extends Worker {
                 .setContentTitle("M4B audiobook saved")
                 .setContentText("Tap to open the audiobook from Downloads.")
                 .setContentIntent(pending)
-                .setAutoCancel(true)
-                .setSilent(true);
+                .setAutoCancel(true);
         manager.notify(NOTIFICATION_ID + 1, builder.build());
     }
 

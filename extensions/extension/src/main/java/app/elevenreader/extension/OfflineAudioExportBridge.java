@@ -1115,8 +1115,7 @@ public final class OfflineAudioExportBridge {
                     } catch (Throwable ignored) {}
                 }
                 if (bookDirectory != null) {
-                    cleanupStaleCaptureDirectories(bookDirectory);
-        File manifestFile = new File(bookDirectory, "export-manifest.properties");
+                    File manifestFile = new File(bookDirectory, "export-manifest.properties");
                     if (manifestFile.isFile()) {
                         Properties manifest = new Properties();
                         try (FileInputStream input = new FileInputStream(manifestFile)) {
@@ -2033,8 +2032,10 @@ public final class OfflineAudioExportBridge {
         if (bookDirectory == null || !bookDirectory.isDirectory()) return;
         File[] children = bookDirectory.listFiles();
         if (children == null) return;
+        long staleBefore = System.currentTimeMillis() - 10L * 60L * 1000L;
         for (File child : children) {
-            if (child.isDirectory() && child.getName().startsWith("capture-range-")) {
+            if (child.isDirectory() && child.getName().startsWith("capture-range-")
+                    && child.lastModified() > 0L && child.lastModified() < staleBefore) {
                 deleteDirectoryTree(child);
             }
         }
@@ -2056,7 +2057,7 @@ public final class OfflineAudioExportBridge {
                     long durationMs = Long.parseLong(fields[6]);
                     if (index == row.index && fileName.equals(new File(fileName).getName())
                             && !fileName.contains("\\") && bytes > 0 && chunks > 0
-                            && digest.matches("[0-9a-f]{64}") && durationMs > 0) {
+                            && digest.matches("[0-9a-f]{64}") && durationMs > 0 && title.equals(row.title)) {
                         File file = new File(directory, fileName);
                         if (file.getCanonicalFile().toPath().startsWith(directory.getCanonicalFile().toPath())
                                 && file.isFile() && file.length() == bytes && digest.equals(sha256(file))) {
