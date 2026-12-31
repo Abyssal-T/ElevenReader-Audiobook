@@ -1,13 +1,13 @@
 package app.elevenreader.extension;
 
-import android.content.ContentProvider;
 import android.content.ContentValues;
-import android.database.Cursor;
+import android.content.Context;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.Process;
 import android.provider.MediaStore;
+import android.util.Log;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -20,55 +20,81 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-/** Captures launch-time diagnostics before ElevenReader's Activity starts. */
-public final class CrashLogProvider extends ContentProvider {
+/**
+ * Launch diagnostics initialized directly from MainActivity.onCreate.
+ * This deliberately does not rely on a ContentProvider manifest entry:
+ * Morphe rootless patching retains the original app manifest.
+ */
+public final class CrashLogProvider {
+    private static final String TAG = "ElevenReaderDiag";
     private static final Object LOCK = new Object();
+    private static volatile boolean initialized;
     private static volatile File logFile;
     private static volatile Uri logUri;
     private static volatile android.content.ContentResolver resolver;
     private static volatile Thread.UncaughtExceptionHandler previousHandler;
 
-    @Override
-    public boolean onCreate() {
-        try {
-            if (getContext() != null) resolver = getContext().getContentResolver();
-            String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
-            String name = "ElevenReader-" + stamp + "-pid" + Process.myPid() + ".log";
-            if (Build.VERSION.SDK_INT >= 29) {
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-                values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
-                values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/log/");
-                values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                logUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-            } else {
-                File directory = getContext() == null ? null : getContext().getExternalFilesDir("log");
-                if (directory != null && (directory.isDirectory() || directory.mkdirs())) {
-                    logFile = new File(directory, name);
-                }
-            }
+    private CrashLogProvider() {}
 
-            if (logUri != null || logFile != null) {
+    public static void initialize(Context context) {
+        if (context == null || initialized) return;
+        synchronized (LOCK) {
+            if (initialized) return;
+            try {
+                Context app = context.getApplicationContext();
+                if (app == null) app = context;
+                resolver = app.getContentResolver();
+
+                String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+                String name = "ElevenReader-" + stamp + "-pid" + Process.myPid() + ".log";
+
+                if (Build.VERSION.SDK_INT >= 29 && resolver != null) {
+                    try {
+                        ContentValues values = new ContentValues();
+                        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                        values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                        values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/log/");
+                        values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                        logUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    } catch (Throwable mediaFailure) {
+                        Log.e(TAG, "MediaStore log creation failed; using app storage", mediaFailure);
+                    }
+                }
+
+                if (logUri == null) {
+                    File directory = app.getExternalFilesDir("log");
+                    if (directory == null || (!directory.isDirectory() && !directory.mkdirs())) {
+                        directory = new File(app.getFilesDir(), "log");
+                        if (!directory.isDirectory() && !directory.mkdirs()) {
+                            throw new IllegalStateException("Cannot create diagnostic log directory: " + directory);
+                        }
+                    }
+                    logFile = new File(directory, name);
+                    try (FileOutputStream ignored = new FileOutputStream(logFile, true)) {
+                        // Create the file before installing the crash handler.
+                    }
+                }
+
+                initialized = true;
                 append("=== ElevenReader patch diagnostics started ===");
                 append("time=" + new Date());
                 append("android=" + Build.VERSION.RELEASE + " api=" + Build.VERSION.SDK_INT);
                 append("device=" + Build.MANUFACTURER + " " + Build.MODEL);
                 append("pid=" + Process.myPid());
                 append("log_path=" + (logUri != null
-                        ? "/storage/emulated/0/Download/log/" + name
-                        : logFile.getAbsolutePath()));
+                        ? "Download/log/" + name : logFile.getAbsolutePath()));
                 installCrashHandler();
                 dumpLogcat("startup");
-            } else {
-                android.util.Log.e("ElevenReaderDiag", "Unable to create public Download/log diagnostic file");
+                Log.i(TAG, "Diagnostic logger initialized: " + (logUri != null ? logUri : logFile));
+            } catch (Throwable failure) {
+                Log.e(TAG, "Diagnostic logger initialization failed", failure);
+                // Keep initialization retryable if a later activity creation succeeds.
+                initialized = false;
             }
-        } catch (Throwable failure) {
-            android.util.Log.e("ElevenReaderDiag", "Diagnostic logger initialization failed", failure);
         }
-        return true;
     }
 
-    private void installCrashHandler() {
+    private static void installCrashHandler() {
         previousHandler = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, failure) -> {
             try {
@@ -78,7 +104,8 @@ public final class CrashLogProvider extends ContentProvider {
                 failure.printStackTrace(new PrintWriter(trace));
                 append(trace.toString());
                 dumpLogcatNow("uncaught-exception");
-            } catch (Throwable ignored) {
+            } catch (Throwable loggingFailure) {
+                Log.e(TAG, "Crash diagnostic capture failed", loggingFailure);
             } finally {
                 Thread.UncaughtExceptionHandler previous = previousHandler;
                 if (previous != null) previous.uncaughtException(thread, failure);
@@ -105,7 +132,7 @@ public final class CrashLogProvider extends ContentProvider {
                     }
                 }
             } catch (Throwable failure) {
-                android.util.Log.e("ElevenReaderDiag", "Unable to append diagnostic log", failure);
+                Log.e(TAG, "Unable to append diagnostic log", failure);
             }
         }
     }
@@ -116,8 +143,7 @@ public final class CrashLogProvider extends ContentProvider {
         worker.start();
     }
 
-    // Crash-path capture is synchronous so Android cannot kill the process
-    // before the logcat worker has finished writing the exception context.
+    // Synchronous crash-path capture prevents process death from racing the dump.
     private static void dumpLogcatNow(String reason) {
         java.lang.Process process = null;
         try {
@@ -134,32 +160,5 @@ public final class CrashLogProvider extends ContentProvider {
             append("logcat capture failed: " + failure);
             if (process != null) process.destroy();
         }
-    }
-
-    @Override
-    public Cursor query(Uri uri, String[] projection, String selection,
-                        String[] selectionArgs, String sortOrder) {
-        return null;
-    }
-
-    @Override
-    public String getType(Uri uri) {
-        return null;
-    }
-
-    @Override
-    public Uri insert(Uri uri, ContentValues values) {
-        return null;
-    }
-
-    @Override
-    public int delete(Uri uri, String selection, String[] selectionArgs) {
-        return 0;
-    }
-
-    @Override
-    public int update(Uri uri, ContentValues values, String selection,
-                      String[] selectionArgs) {
-        return 0;
     }
 }
