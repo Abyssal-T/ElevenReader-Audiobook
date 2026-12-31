@@ -65,6 +65,11 @@ val offlineAudioExportPatch = patch(
         }
         require(nativeLibraries.isNotEmpty()) { "Bundled FFmpegKit native-library list is empty." }
         val existingEntries = listApkEntries("lib/").toSet()
+        loader.getResourceAsStream("native/THIRD-PARTY-NOTICES.txt")?.use { notices ->
+            val target = resourceFile("assets/ffmpegkit/THIRD-PARTY-NOTICES.txt", false)
+            target.parentFile?.mkdirs()
+            target.outputStream().use { destination -> notices.copyTo(destination) }
+        }
         for (relativePath in nativeLibraries) {
             val parts = relativePath.split("/")
             require(parts.size == 2 && parts[0].matches(Regex("[A-Za-z0-9_-]+"))
