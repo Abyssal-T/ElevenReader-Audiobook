@@ -141,7 +141,12 @@ public final class M4bAssembler {
                 command.append(" -map 2:v:0 -c:v copy -disposition:v:0 attached_pic")
                         .append(" -metadata:s:v:0 title=Cover -metadata:s:v:0 comment=Cover_front");
             }
+            int encoderThreads = chooseEncoderThreads(context);
+            CrashLogProvider.recordEvent("m4b_encoder_threads=" + encoderThreads
+                    + " availableProcessors=" + Runtime.getRuntime().availableProcessors());
             command.append(" -map_metadata 1 -map_chapters 1 -c:a aac -profile:a aac_low")
+                    .append(" -threads ").append(encoderThreads)
+                    .append(" -filter_threads ").append(Math.max(1, Math.min(4, encoderThreads)))
                     .append(" -b:a 96k -ac 1 -ar 24000");
             if (!language.isEmpty()) command.append(" -metadata:s:a:0 ").append(quote("language=" + language));
             // Avoid FFmpeg's second full-file faststart rewrite for very large books.
@@ -229,6 +234,44 @@ public final class M4bAssembler {
             temporaryOutput.delete();
             deleteRecursively(work);
         }
+    }
+
+    /**
+     * Use the phone's available CPU cores without blindly exhausting memory or
+     * continuing at full speed under severe thermal pressure. AAC audio encoding
+     * is CPU-bound; GPU video acceleration does not accelerate this audio-only job.
+     */
+    private static int chooseEncoderThreads(Context context) {
+        int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+        int threads = Math.max(1, Math.min(8, cores));
+        try {
+            android.app.ActivityManager manager =
+                    (android.app.ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager != null) {
+                android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+                manager.getMemoryInfo(memory);
+                if (memory.availMem < 512L * 1024L * 1024L) threads = Math.min(threads, 2);
+                else if (memory.availMem < 1024L * 1024L * 1024L) threads = Math.min(threads, 4);
+            }
+        } catch (Throwable ignored) {
+            // Retain the CPU-derived thread count if memory telemetry is unavailable.
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            try {
+                android.os.PowerManager power =
+                        (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                if (power != null) {
+                    int thermal = power.getCurrentThermalStatus();
+                    if (thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE) threads = 1;
+                    else if (thermal >= android.os.PowerManager.THERMAL_STATUS_MODERATE) {
+                        threads = Math.min(threads, 2);
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Thermal status is advisory and may be unavailable on vendor builds.
+            }
+        }
+        return threads;
     }
 
     private static com.arthenica.ffmpegkit.FFmpegSession executeFfmpeg(
