@@ -35,3 +35,49 @@ internal object DocumentReadAloudViewModelAdoptReadFingerprint : Fingerprint(
         "Ljava/lang/String;", "I", "Z", "Ljz1;"
     )
 )
+
+/** Audio payload from the read-aloud collector; the boolean is isModerated, not end-of-stream. */
+internal object TextStreamEventAudioGetMp3Fingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/domain/services/TextStreamEvent\$Audio;",
+    name = "getMp3",
+    returnType = "[B",
+    parameters = listOf()
+)
+internal object TextStreamEventAudioGetStreamIdFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/domain/services/TextStreamEvent\$Audio;",
+    name = "getStreamId",
+    returnType = "Ljava/lang/String;",
+    parameters = listOf()
+)
+internal object TextStreamEventAudioIsModeratedFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/domain/services/TextStreamEvent\$Audio;",
+    name = "isModerated",
+    returnType = "Z",
+    parameters = listOf()
+)
+
+/** The flow's explicit completion event is separate from individual audio chunks. */
+internal object TextStreamEventCompletedFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/domain/services/TextStreamEvent\$Completed;",
+    name = "<init>",
+    returnType = "V",
+    parameters = listOf()
+)
+internal object TextStreamEventAlignmentGetCharsFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/domain/services/TextStreamEvent\$Alignment;",
+    name = "getChars",
+    returnType = "Ljava/util/List;",
+    parameters = listOf()
+)
+internal object TextStreamEventAlignmentGetStartTimesFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/domain/services/TextStreamEvent\$Alignment;",
+    name = "getStartTimesMs",
+    returnType = "Ljava/util/List;",
+    parameters = listOf()
+)
+internal object TextStreamEventAlignmentGetDurationsFingerprint : Fingerprint(
+    definingClass = "Lio/elevenlabs/domain/services/TextStreamEvent\$Alignment;",
+    name = "getDurationsMs",
+    returnType = "Ljava/util/List;",
+    parameters = listOf()
+)
