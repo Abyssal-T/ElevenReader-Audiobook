@@ -47,6 +47,16 @@ The patch uses ElevenReader's own generated TTS chapter audio. It does not bundl
 - FFprobe checks the resulting file before it is copied to Downloads.
 - For estimated outputs above 3 GB, the assembler omits the faststart rewrite to avoid a second full-file rewrite and extra temporary storage.
 
+## Selection, preview, ETA, and device performance
+
+- Manual export supports all chapters, individual chapter checkboxes, or inclusive start/end chapter ranges. Supplying only a start means start through the final chapter; supplying only an end means the first chapter through that end.
+- A pre-export preview lists the exact included chapter titles and estimates runtime from chapter character counts at a planning rate of 150 words/minute. The output-size estimate uses the configured 96 kb/s AAC output rate.
+- After selected chapter audio is reconstructed, the user can play a 30-second sample before allowing M4B assembly to proceed.
+- ETA is calculated separately for chapter reconstruction, FFmpeg encoding, and final Downloads copy from observed progress rates; estimates improve as each phase runs.
+- AAC encoding uses up to eight available CPU threads, reduced when available memory is low or Android reports moderate/severe thermal pressure. The exporter uses bounded buffers and does not load the complete book into RAM.
+- GPU acceleration is not used for the audio-only AAC encode because GPU video acceleration does not speed up this workload.
+- A timed partial wake lock keeps the CPU awake while the current process is exporting. This is not equivalent to a WorkManager foreground job: process-death recovery remains checkpoint-based and automatic background continuation still needs a dedicated foreground-work implementation and device testing.
+
 ## Settings diagnostics entry
 
 The patch hooks the verified AccountScreenUI composable and adds a visible Patch diagnostics · Logs & crash report entry to the account/settings content. Tapping it opens the existing diagnostics dialog and share flow. The logger records startup checkpoints, patch events, uncaught exception stack traces, and a logcat dump on crash.
@@ -61,13 +71,13 @@ The Python/FFmpeg worker remains useful for CI regression tests and manual recov
 
 ## CI validation
 
-Latest published bundle: v0.1.45.
+Latest published bundle: v0.1.46.
 
 Latest completed CI run:
 - Worker and large-book regression tests: passed.
 - Morphe bundle build and Android API checks: passed.
 - Release publication: passed.
-- The published MPP v0.1.45 is approximately 22.2 MB, including the FFmpegKit native runtime payload.
+- The published MPP v0.1.46 is approximately 22.2 MB, including the FFmpegKit native runtime payload.
 
 These checks prove that the source compiles, the patch bundle is built, the native payload is packaged, and the separate worker tests pass. They do not prove that FFmpeg loads successfully inside ElevenReader on a physical device.
 

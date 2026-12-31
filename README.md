@@ -13,16 +13,19 @@ The goal is straightforward: use the chapter audio ElevenReader already generate
 - Verifies each chapter with size and SHA-256 checkpoints in a schema-3 manifest. Completed chapters can be reused after interruption.
 - Assembles directly from the saved chapter files—no intermediate full-book ZIP copy—using the bundled FFmpegKit Android runtime.
 - Produces an AAC-LC M4B at 96 kb/s, mono, 24 kHz, with chapter navigation, available cover art, and book metadata. MP3 is converted to AAC during final assembly because the FFmpeg iPod/M4B muxer rejects MP3 stream-copy; no earlier chapter re-encoding is performed.
-- Runs assembly off the UI thread, reports FFmpeg progress, supports cancellation, and keeps verified chapter checkpoints when cancelled or interrupted.
+- Offers all-chapter export or individual chapter selection with inclusive start/end ranges. Shows a chapter-list preview, estimated runtime/output size, and a playable 30-second sample after chapter reconstruction.
+- Reports phase-specific ETA for chapter reconstruction, AAC encoding, and final Downloads copy using measured progress rates.
+- Selects CPU encoder threads from available cores while reducing concurrency under low-memory or thermal-pressure conditions; audio-only AAC encoding does not benefit from GPU video acceleration. Memory remains bounded instead of loading a whole audiobook into RAM.
+- Runs assembly off the UI thread, reports FFmpeg progress, supports cancellation, and keeps verified chapter checkpoints when cancelled or interrupted. A partial CPU wake lock keeps the processor awake while the in-process export is active.
 - Verifies the finished M4B with FFprobe before copying it to Downloads and opening the Android share sheet.
 
 The actual TTS model is not bundled in this patch. ElevenReader continues to generate the audio using its own service and normal account permissions; this project assembles the audio that the app has already downloaded.
 
 ## Latest published bundle
 
-[Release v0.1.45](https://github.com/Abyssal-T/ElevenReader-Audiobook/releases/tag/v0.1.45)
+[Release v0.1.46](https://github.com/Abyssal-T/ElevenReader-Audiobook/releases/tag/v0.1.46)
 
-Download patches-0.1.45.mpp and import it with Morphe Manager. The bundle includes the FFmpegKit Java runtime, matching Android native libraries, and third-party notices; the patch injects the native libraries into the patched APK's ABI folders. The finished M4B filename uses the book title and read ID. It is a Morphe patch bundle, not a prepatched APK.
+Download patches-0.1.46.mpp and import it with Morphe Manager. The bundle includes the FFmpegKit Java runtime, matching Android native libraries, and third-party notices; the patch injects the native libraries into the patched APK's ABI folders. The finished M4B filename uses the book title and read ID. It is a Morphe patch bundle, not a prepatched APK.
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the bundled FFmpegKit attribution and license. Patch diagnostics now include a selectable log text box, copy-visible-text, and a full .txt save to Downloads. Startup logging no longer touches MediaStore; it writes to app-specific storage and only creates the Downloads copy when requested. The shared Morphe runtime now has an explicit R8 reachability anchor for Utils.setContext, and both extension DEX modules explicitly consume the no-obfuscation keep rules.
 
