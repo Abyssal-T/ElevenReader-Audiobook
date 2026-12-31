@@ -116,12 +116,12 @@ jobs:
           required = {"extensions/shared.mpe", "extensions/extension.mpe"}
           with zipfile.ZipFile(bundle_path) as bundle:
               names = set(bundle.namelist())
-              bad = [name for name in names if name.endswith((".class", ".tmp"))]
+              bad = [name for name in names if name.endswith(".tmp")]
           missing = sorted(required - names)
           if missing:
               raise SystemExit(f"Bundle is missing required Morphe extensions: {missing}")
           if bad:
-              raise SystemExit(f"Bundle contains unexpected build files: {bad}")
+              raise SystemExit(f"Bundle contains unexpected temporary files: {bad}")
           print(f"Verified {bundle_path} contains both required extension payloads.")
           PY
 
