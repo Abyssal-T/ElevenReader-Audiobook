@@ -164,6 +164,14 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("clearInflightPublication(context, inflightId)", recovery)
         self.assertIn("isMediaStorePublished(context, uri)", recovery)
 
+    def test_low_storage_pauses_instead_of_retrying_forever(self):
+        worker = method_body(self.worker, "private static boolean isPermanentFailure(")
+        self.assertIn("not enough free storage", worker)
+        service_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
+        service = service_path.read_text(encoding="utf-8")
+        retry = method_body(service, "private static boolean isRetryable(")
+        self.assertIn("not enough free storage", retry)
+
     def test_m4b_storage_preflight_preserves_source_quality(self):
         self.assertIn("requireStorageSpace(output.getParentFile(), totalDurationMs)", self.assembler)
         self.assertIn("new StatFs(outputDirectory.getAbsolutePath()).getAvailableBytes()", self.assembler)

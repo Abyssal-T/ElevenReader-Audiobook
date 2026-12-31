@@ -129,7 +129,7 @@ public final class PlaybackExportWorker extends Worker {
                 || value.contains("could not save it to downloads") || value.contains("no space left")
                 || value.contains("permission denied") || value.contains("ffmpeg") || value.contains("m4b assembly")
                 || value.contains("overlap") || value.contains("request is missing")
-                || value.contains("exceeds safety limit");
+                || value.contains("exceeds safety limit") || value.contains("not enough free storage");
     }
 
     private void postCompletionNotification(Uri output) {

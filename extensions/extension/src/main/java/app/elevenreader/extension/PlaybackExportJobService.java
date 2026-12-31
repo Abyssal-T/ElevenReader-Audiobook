@@ -333,7 +333,7 @@ public final class PlaybackExportJobService extends JobService {
                 || value.contains("could not save it to downloads") || value.contains("no space left")
                 || value.contains("permission denied") || value.contains("ffmpeg")
                 || value.contains("m4b assembly") || value.contains("overlap")
-                || value.contains("exceeds safety limit"));
+                || value.contains("exceeds safety limit") || value.contains("not enough free storage"));
     }
 
     @Override
