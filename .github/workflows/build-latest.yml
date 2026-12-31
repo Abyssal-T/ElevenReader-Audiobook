@@ -1,7 +1,6 @@
 name: Build latest Morphe bundle
 
-# A newer push to the same branch, or a newer commit to the same PR,
-# supersedes the older build. Keep main and each PR in separate groups.
+# Superseded commits should not consume runner time or publish stale bundles.
 concurrency:
   group: elevenreader-morphe-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -13,15 +12,47 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
+  # CPU-heavy Python/FFmpeg regression tests run alongside the Gradle build.
+  test:
+    name: Worker and large-book regression tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check or install FFmpeg
+        shell: bash
+        run: |
+          if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+            echo "Using runner-provided FFmpeg: $(ffmpeg -version | head -n 1)"
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+
+      - name: Validate Python and Termux scripts
+        run: |
+          python3 -m compileall -q worker
+          bash -n worker/termux-assemble.sh
+
+      - name: Test large-book M4B assembly
+        run: python3 -m unittest discover -s worker -p "test_*.py" -v
+
+  build:
+    name: Build and verify Morphe bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
+          # Version calculation needs the existing release tags.
           fetch-depth: 0
 
       - uses: actions/setup-java@v4
@@ -29,8 +60,8 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      # setup-gradle restores and saves the Gradle User Home cache across runs.
-      # Keep build outputs incremental; do not run clean before every build.
+      # This action owns Gradle dependency and build-cache reuse across runs.
+      # Do not run clean: incremental task outputs are intentionally reusable.
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.9.4"
@@ -67,27 +98,16 @@ jobs:
             sed -i "s/^version=.*/version=$version/" gradle.properties
           fi
 
-      - name: Install FFmpeg for M4B regression tests
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-
-      - name: Validate Termux conversion helper
-        run: bash -n worker/termux-assemble.sh
-
-      - name: Test large-book M4B assembly
-        run: python3 -m unittest discover -s worker -p "test_*.py" -v
-
       - name: Build Morphe patch bundle
-        run: gradle :patches:generatePatchesList :patches:buildAndroid --no-daemon --stacktrace
+        run: gradle :patches:generatePatchesList :patches:buildAndroid --no-daemon --build-cache --stacktrace
 
       - name: Verify required extension payloads are inside the bundle
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           python3 - <<'PY'
-          import glob
-          import zipfile
-
           import os
+          import zipfile
 
           version = os.environ["VERSION"]
           bundle_path = f"patches/build/libs/patches-{version}.mpp"
@@ -96,21 +116,53 @@ jobs:
           required = {"extensions/shared.mpe", "extensions/extension.mpe"}
           with zipfile.ZipFile(bundle_path) as bundle:
               names = set(bundle.namelist())
+              bad = [name for name in names if name.endswith((".class", ".tmp"))]
           missing = sorted(required - names)
           if missing:
               raise SystemExit(f"Bundle is missing required Morphe extensions: {missing}")
+          if bad:
+              raise SystemExit(f"Bundle contains unexpected build files: {bad}")
           print(f"Verified {bundle_path} contains both required extension payloads.")
           PY
 
+      # Publish consumes this exact verified output; it never rebuilds the bundle.
+      - name: Upload verified release payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: morphe-release-payload-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            patches/build/libs/patches-${{ steps.version.outputs.version }}.mpp
+            patches-list.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    name: Publish verified release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download the exact verified build
+        uses: actions/download-artifact@v4
+        with:
+          name: morphe-release-payload-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-assets
+
       - name: Generate Morphe Manager bundle metadata
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           python3 - <<'PY'
           import datetime
           import json
           import os
+          from pathlib import Path
+
           version = os.environ["VERSION"]
           metadata = {
               "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -119,27 +171,16 @@ jobs:
               "signature_download_url": "",
               "version": version,
           }
-          with open("patches-bundle.json", "w", encoding="utf-8") as stream:
-              json.dump(metadata, stream, indent=2)
-              stream.write("\n")
+          Path("release-assets/patches-bundle.json").write_text(
+              json.dumps(metadata, indent=2) + "\\n", encoding="utf-8"
+          )
           PY
 
-      - name: Upload latest bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: elevenreader-audiobook-morphe-${{ steps.version.outputs.version }}
-          path: |
-            patches/build/libs/patches-${{ steps.version.outputs.version }}.mpp
-            patches-list.json
-          if-no-files-found: error
-          retention-days: 30
-
       - name: Publish versioned patch to GitHub Releases
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.version.outputs.version }}
-          name: ElevenReader Audiobook Patch v${{ steps.version.outputs.version }}
+          tag_name: v${{ needs.build.outputs.version }}
+          name: ElevenReader Audiobook Patch v${{ needs.build.outputs.version }}
           target_commitish: ${{ github.sha }}
           body: |
             Incremental release of the tested ElevenReader Audiobook Morphe patch bundle.
@@ -147,26 +188,29 @@ jobs:
             Download the `.mpp` file and import it with Morphe Manager.
             This is a patch bundle, not a prepatched APK. See the README for compatibility and testing notes.
           files: |
-            patches/build/libs/patches-${{ steps.version.outputs.version }}.mpp
-            patches-list.json
-            patches-bundle.json
+            release-assets/patches-*.mpp
+            release-assets/patches-list.json
+            release-assets/patches-bundle.json
           make_latest: true
           fail_on_unmatched_files: true
 
-      # Keep the repository's static Manager source metadata in sync with the
-      # immutable release. GITHUB_TOKEN pushes do not recursively trigger runs.
+      # GITHUB_TOKEN metadata commits do not recursively trigger push workflows.
       - name: Commit release metadata
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
+          git clone --filter=blob:none --no-checkout "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" repo
+          cd repo
+          git checkout --detach "${GITHUB_SHA}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          sed -i "s/^version=.*/version=${VERSION}/" gradle.properties
+          cp ../release-assets/patches-bundle.json patches-bundle.json
           git add gradle.properties patches-bundle.json
           if git diff --cached --quiet; then
             echo "Release metadata is already synchronized."
             exit 0
           fi
-          git commit -m "chore(release): sync Morphe metadata for v$VERSION [skip ci]"
-          git push
+          git commit -m "chore(release): sync Morphe metadata for v${VERSION} [skip ci]"
+          git push origin HEAD:main
