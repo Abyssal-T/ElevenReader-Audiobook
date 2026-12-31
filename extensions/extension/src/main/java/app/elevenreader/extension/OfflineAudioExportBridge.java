@@ -1,6 +1,8 @@
 package app.elevenreader.extension;
 
 import android.app.Activity;
+import android.app.Application;
+import android.os.Bundle;
 import android.app.AlertDialog;
 import android.app.ProgressDialog;
 import android.content.ContentValues;
@@ -58,6 +60,7 @@ public final class OfflineAudioExportBridge {
     private static final int MAX_CHAPTERS = 100000;
     private static final int COPY_BUFFER = 1024 * 1024;
     private static volatile Object currentReadMeta;
+    private static volatile boolean lifecycleCallbacksRegistered;
     private static volatile boolean autoExportPending;
     private static volatile boolean autoExportRunning;
     private static volatile String autoExportReadId;
@@ -71,7 +74,35 @@ public final class OfflineAudioExportBridge {
 
     public static void setCurrentReadMeta(Object readMeta) {
         currentReadMeta = readMeta;
-        tryAutoExport(Utils.getActivity());
+        Activity activity = Utils.getActivity();
+        registerLifecycleCallbacks(activity);
+        tryAutoExport(activity);
+    }
+
+    /**
+     * Register against the actual Application lifecycle instead of fingerprinting
+     * androidx.activity.ComponentActivity.onResume, which is inherited and may
+     * not exist as a concrete method in the target APK's DEX.
+     */
+    private static void registerLifecycleCallbacks(Activity activity) {
+        if (activity == null || lifecycleCallbacksRegistered) return;
+        synchronized (OfflineAudioExportBridge.class) {
+            if (lifecycleCallbacksRegistered) return;
+            Application application = activity.getApplication();
+            if (application == null) return;
+            application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+                @Override public void onActivityCreated(Activity a, Bundle state) {}
+                @Override public void onActivityStarted(Activity a) {}
+                @Override public void onActivityResumed(Activity a) {
+                    if (a.getApplication() == application) tryAutoExport(a);
+                }
+                @Override public void onActivityPaused(Activity a) {}
+                @Override public void onActivityStopped(Activity a) {}
+                @Override public void onActivitySaveInstanceState(Activity a, Bundle state) {}
+                @Override public void onActivityDestroyed(Activity a) {}
+            });
+            lifecycleCallbacksRegistered = true;
+        }
     }
 
     public static void onActivityResumed() {
