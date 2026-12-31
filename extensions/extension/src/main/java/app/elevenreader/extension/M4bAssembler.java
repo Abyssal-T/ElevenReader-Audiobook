@@ -1,6 +1,7 @@
 package app.elevenreader.extension;
 
 import android.content.Context;
+import android.os.StatFs;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.util.Base64;
@@ -129,6 +130,7 @@ public final class M4bAssembler {
             }
 
             checkCancelled(cancelSignal);
+            requireStorageSpace(output.getParentFile(), totalDurationMs);
             notify(listener, "Assembling M4B on this device…");
             if (listener != null) listener.onProgress(0);
             StringBuilder command = new StringBuilder();
@@ -147,10 +149,10 @@ public final class M4bAssembler {
             command.append(" -map_metadata 1 -map_chapters 1 -c:a aac -profile:a aac_low")
                     .append(" -threads ").append(encoderThreads)
                     .append(" -filter_threads ").append(Math.max(1, Math.min(4, encoderThreads)))
-                    .append(" -b:a 96k -ac 1 -ar 24000");
+                    .append(" -b:a 128k");
             if (!language.isEmpty()) command.append(" -metadata:s:a:0 ").append(quote("language=" + language));
             // Avoid FFmpeg's second full-file faststart rewrite for very large books.
-            double estimatedBytes = (totalDurationMs / 1000d) * (96000d / 8d);
+            double estimatedBytes = (totalDurationMs / 1000d) * (128000d / 8d);
             if (estimatedBytes < 3d * 1024d * 1024d * 1024d) command.append(" -movflags +faststart");
             command.append(" -f ipod ").append(quote(temporaryOutput.getAbsolutePath()));
 
@@ -241,6 +243,38 @@ public final class M4bAssembler {
      * continuing at full speed under severe thermal pressure. AAC audio encoding
      * is CPU-bound; GPU video acceleration does not accelerate this audio-only job.
      */
+    /**
+     * Reserve enough room for the temporary faststart rewrite and the second
+     * copy into Downloads. Chapter checkpoints are retained if storage is low.
+     */
+    private static void requireStorageSpace(File outputDirectory, long durationMs) throws IOException {
+        if (outputDirectory == null || !outputDirectory.isDirectory()) {
+            throw new IOException("The private audiobook output directory is unavailable.");
+        }
+        double estimatedOutput = (durationMs / 1000d) * (128000d / 8d) * 1.15d
+                + 32d * 1024d * 1024d;
+        if (!Double.isFinite(estimatedOutput) || estimatedOutput <= 0d
+                || estimatedOutput > (Long.MAX_VALUE - 128d * 1024d * 1024d) / 3d) {
+            throw new IOException("The estimated M4B size exceeds the supported storage range.");
+        }
+        long outputBytes = (long) Math.ceil(estimatedOutput);
+        long copies = outputBytes < 3L * 1024L * 1024L * 1024L ? 3L : 2L;
+        long requiredBytes;
+        try {
+            requiredBytes = Math.addExact(Math.multiplyExact(outputBytes, copies),
+                    128L * 1024L * 1024L);
+        } catch (ArithmeticException overflow) {
+            throw new IOException("The estimated M4B storage requirement exceeds the supported range.", overflow);
+        }
+        long availableBytes = new StatFs(outputDirectory.getAbsolutePath()).getAvailableBytes();
+        if (availableBytes < requiredBytes) {
+            throw new IOException(String.format(Locale.ROOT,
+                    "Not enough free storage to assemble and publish this audiobook. Need about %.2f GB free; currently available %.2f GB. Free storage and resume the export.",
+                    requiredBytes / (1024d * 1024d * 1024d),
+                    availableBytes / (1024d * 1024d * 1024d)));
+        }
+    }
+
     private static int chooseEncoderThreads(Context context) {
         int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
         int threads = Math.max(1, Math.min(8, cores));

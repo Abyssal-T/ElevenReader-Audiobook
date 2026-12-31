@@ -162,6 +162,13 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("clearInflightPublication(context, inflightId)", recovery)
         self.assertIn("isMediaStorePublished(context, uri)", recovery)
 
+    def test_m4b_storage_preflight_preserves_source_quality(self):
+        self.assertIn("requireStorageSpace(output.getParentFile(), totalDurationMs)", self.assembler)
+        self.assertIn("new StatFs(outputDirectory.getAbsolutePath()).getAvailableBytes()", self.assembler)
+        self.assertIn('".append(" -b:a 128k")', self.assembler)
+        self.assertNotIn("-ac 1 -ar 24000", self.assembler)
+        self.assertIn("Not enough free storage to assemble and publish", self.assembler)
+
     def test_m4b_and_download_publication_are_verified(self):
         copy = method_body(self.bridge, "private static Uri copyToDownloads(")
         self.assertIn("expectedBytes", copy)
