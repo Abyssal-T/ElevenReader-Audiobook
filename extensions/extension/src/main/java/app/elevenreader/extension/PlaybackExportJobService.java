@@ -107,11 +107,15 @@ public final class PlaybackExportJobService extends JobService {
             setJobNotification(parameters, notification("Creating M4B audiobook",
                     "Starting playback capture", 0, 0), false);
         } catch (Throwable failure) {
+            active.stopped.set(true);
+            active.cancelled.set(true);
+            stopHeartbeat(active);
             preferences.edit().putBoolean(PREF_RUNNING, false)
+                    .putLong(PREF_HEARTBEAT, 0L)
                     .putString(PREF_STATE, "FAILED")
                     .putString(PREF_ERROR, failure.getMessage() == null
                             ? failure.getClass().getSimpleName() : failure.getMessage()).commit();
-            activeJobs.remove(parameters.getJobId());
+            activeJobs.remove(parameters.getJobId(), active);
             CrashLogProvider.recordException("Could not start user-initiated audiobook job notification", failure);
             return false;
         }
@@ -334,10 +338,16 @@ public final class PlaybackExportJobService extends JobService {
 
     @Override
     public void onDestroy() {
-        for (ActiveJob active : activeJobs.values()) {
+        SharedPreferences preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        for (java.util.Map.Entry<Integer, ActiveJob> entry : activeJobs.entrySet()) {
+            ActiveJob active = entry.getValue();
             active.cancelled.set(true);
             active.stopped.set(true);
             stopHeartbeat(active);
+            if (preferences.getInt(PREF_JOB_ID, -1) == entry.getKey()) {
+                preferences.edit().putBoolean(PREF_RUNNING, false)
+                        .putLong(PREF_HEARTBEAT, 0L).apply();
+            }
         }
         activeJobs.clear();
         super.onDestroy();

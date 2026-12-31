@@ -74,6 +74,8 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("PREF_UIDT_HEARTBEAT", service)
         self.assertIn("scheduleAtFixedRate", service)
         self.assertIn("mainHandler.post", service)
+        self.assertIn("stopHeartbeat(active)", service)
+        self.assertIn("PREF_HEARTBEAT, 0L", service)
         self.assertIn("isUserInitiatedExportActive", self.bridge)
         self.assertIn("getPendingJob(jobId)", self.bridge)
 
