@@ -436,6 +436,16 @@ public final class OfflineAudioExportBridge {
             if (progressListener != null) progressListener.onRangeStarted(endPosition - startPosition);
             while (chapterCursor < chapters.size()) {
                 if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
+                Object streamError = getError.invoke(session);
+                if (streamError instanceof Throwable) {
+                    throw new IOException("ElevenReader playback stream failed.", (Throwable) streamError);
+                }
+                // Drain every available player-buffer chunk even when the capture hook
+                // has already crossed a chapter boundary. This keeps the session's
+                // in-memory MP3 buffer bounded for very long books.
+                boolean hasBytes = Boolean.TRUE.equals(hasMoreBytes.invoke(session));
+                if (hasBytes) getNextChunk.invoke(session);
+
                 Throwable captureFailure;
                 long capturedUntil;
                 synchronized (state) {
@@ -463,17 +473,11 @@ public final class OfflineAudioExportBridge {
                     continue;
                 }
 
-                Object streamError = getError.invoke(session);
-                if (streamError instanceof Throwable) {
-                    throw new IOException("ElevenReader playback stream failed.", (Throwable) streamError);
-                }
-                boolean hasBytes = Boolean.TRUE.equals(hasMoreBytes.invoke(session));
-                if (hasBytes) {
-                    getNextChunk.invoke(session);
-                } else if (Boolean.TRUE.equals(hasEnded.invoke(session))) {
+                if (!hasBytes && Boolean.TRUE.equals(hasEnded.invoke(session))) {
                     throw new IOException("Playback stream ended before chapter "
                             + (currentChapter.index + 1) + " was complete.");
-                } else {
+                }
+                if (!hasBytes) {
                     if (System.currentTimeMillis() - started > 6L * 60L * 60L * 1000L) {
                         throw new IOException("Playback generation timed out.");
                     }
