@@ -16,13 +16,17 @@ private const val CRASH_LOGGER =
     "Lapp/elevenreader/extension/CrashLogProvider;"
 
 /**
- * MainActivity is the earliest reliable app-owned startup hook available here.
- * Do not depend on a provider declaration: rootless Morphe installs preserve
- * the original app manifest, so extension provider entries are not installed.
+ * ElevenReader 1.7.42 declares PairIP's Application subclass in its manifest.
+ * attachBaseContext runs before PairIP licensing and ReaderApp.onCreate, making
+ * this the earliest app-owned hook for capturing startup failures.
  */
-private object MainActivityOnCreateFingerprint : Fingerprint(
+private object ElevenReaderApplicationAttachBaseContextFingerprint : Fingerprint(
     custom = { method, classDef ->
-        method.name == "onCreate" && classDef.endsWith("/MainActivity;")
+        method.name == "attachBaseContext" &&
+            method.parameterTypes.size == 1 &&
+            method.parameterTypes[0] == "Landroid/content/Context;" &&
+            method.returnType == "V" &&
+            classDef == "Lcom/pairip/application/Application;"
     },
 )
 
@@ -39,12 +43,11 @@ val offlineAudioExportPatch = patch(
     dependsOn(elevenReaderExtensionPatch)
 
     execute {
-        // Initialize diagnostics from app bytecode rather than a manifest
-        // ContentProvider, which rootless Morphe patching cannot register.
-        MainActivityOnCreateFingerprint.method.addInstructions(
+        // Initialize diagnostics before PairIP's license check and ReaderApp startup.
+        ElevenReaderApplicationAttachBaseContextFingerprint.method.addInstructions(
             0,
             """
-                invoke-static { p0 }, $CRASH_LOGGER->initialize(Landroid/content/Context;)V
+                invoke-static { p1 }, $CRASH_LOGGER->initialize(Landroid/content/Context;)V
             """
         )
 
