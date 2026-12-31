@@ -84,6 +84,8 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("writeChapterSidecar", capture)
         self.assertIn("pruneChunksBefore", capture)
         self.assertIn("onRangeStarted", capture)
+        self.assertLess(capture.index("getNextChunk.invoke(session)"),
+                        capture.index("if (capturedUntil >= currentChapter.end)"))
         export = method_body(self.bridge, "private static File exportPlaybackBook(")
         self.assertIn("captureAndExportRange", export)
         self.assertIn("verifyExistingChapter", export)
