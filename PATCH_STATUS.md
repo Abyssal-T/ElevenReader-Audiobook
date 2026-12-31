@@ -59,21 +59,21 @@ The Python/FFmpeg worker remains useful for CI regression tests and manual recov
 
 ## CI validation
 
-Latest published bundle: v0.1.40.
+Latest published bundle: v0.1.41.
 
 Latest completed CI run:
 - Worker and large-book regression tests: passed.
 - Morphe bundle build and Android API checks: passed.
 - Release publication: passed.
-- The published MPP v0.1.40 is approximately 22.2 MB, including the FFmpegKit native runtime payload.
+- The published MPP v0.1.41 is approximately 22.2 MB, including the FFmpegKit native runtime payload.
 
 These checks prove that the source compiles, the patch bundle is built, the native payload is packaged, and the separate worker tests pass. They do not prove that FFmpeg loads successfully inside ElevenReader on a physical device.
 
 ## Runtime startup hardening (v0.1.40)
 
-A user-provided device log showed a fatal InstantiationError in Morphe's Utils.setContext hook during MainActivity.onCreate, plus NoSuchMethodError failures in the earlier diagnostics logger. The shared-runtime anchor now contains an explicit reference to Utils.setContext so R8 retains its transitive code, and extension obfuscation is disabled to prevent short synthetic class names colliding with the already-obfuscated target APK. CrashLogProvider no longer uses MediaStore during Application startup; it stores logs in app-specific storage and writes a Downloads .txt copy only when the user requests it.
+A user-provided device log showed a fatal InstantiationError in Morphe's Utils.setContext hook during MainActivity.onCreate, plus NoSuchMethodError failures in the earlier diagnostics logger. The shared-runtime anchor now contains an explicit reference to Utils.setContext so R8 retains its transitive code, and extension obfuscation is disabled to prevent short synthetic class names colliding with the already-obfuscated target APK. The shared keep rules are explicitly added to both the extension and shared-runtime release build types. CrashLogProvider no longer uses MediaStore during Application startup; it stores logs in app-specific storage and writes a Downloads .txt copy only when the user requests it.
 
-The v0.1.40 bundle builds and passes CI, but the startup fix has not yet been re-tested on the physical device. The original log's fatal exception must be confirmed absent after installing the new bundle.
+The v0.1.41 bundle builds and passes both CI jobs, including the 3,000/10,000-chapter regression tests, but the startup fix has not yet been re-tested on the physical device. The original log's fatal exception must be confirmed absent after installing the new bundle.
 
 ## Remaining validation before calling it complete
 
