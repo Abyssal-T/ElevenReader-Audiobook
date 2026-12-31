@@ -1644,8 +1644,10 @@ public final class OfflineAudioExportBridge {
                         android.view.ViewGroup.LayoutParams.MATCH_PARENT));
                 CrashLogProvider.recordEvent("settings_export_row_attached");
             } catch (Throwable failure) {
+                CrashLogProvider.recordException("settings_export_row_attach_failed", failure);
                 CrashLogProvider.recordEvent("settings_export_row_failed="
-                        + failure.getClass().getSimpleName());
+                        + failure.getClass().getName());
+                Log.e("ElevenReaderExport", "Settings export row attachment failed", failure);
             }
         });
     }
