@@ -1434,6 +1434,7 @@ public final class OfflineAudioExportBridge {
                     else if ("RUNNING".equals(workerState) || "ENQUEUED".equals(workerState)) {
                         workerState = "INTERRUPTED";
                     }
+                }
                 if (bookDirectory != null) {
                     File manifestFile = new File(bookDirectory, "export-manifest.properties");
                     if (manifestFile.isFile()) {
