@@ -256,7 +256,7 @@ public final class OfflineAudioExportBridge {
                                 .setNegativeButton("Cancel", null)
                                 .show();
                     } else if (which == 3) {
-                        CrashLogProvider.shareLog(activity);
+                        CrashLogProvider.showLogDialog(activity);
                     }
                 }).show();
     }
@@ -420,12 +420,12 @@ public final class OfflineAudioExportBridge {
         if (activity == null || activity.isFinishing()) return;
         new AlertDialog.Builder(activity)
                 .setTitle("ElevenReader patch settings")
-                .setItems(new String[]{"M4B export mode", "Share debug log"}, (dialog, which) -> {
+                .setItems(new String[]{"M4B export mode", "View / copy / save debug log"}, (dialog, which) -> {
                     dialog.dismiss();
                     if (which == 0) {
                         activity.getWindow().getDecorView().post(() -> showExportModeDialog(activity));
                     } else if (which == 1) {
-                        activity.getWindow().getDecorView().post(() -> CrashLogProvider.shareLog(activity));
+                        activity.getWindow().getDecorView().post(() -> CrashLogProvider.showLogDialog(activity));
                     }
                 })
                 .setNegativeButton("Close", null)
