@@ -29,15 +29,17 @@ public final class PlaybackAudioChunkCache {
 
     public static final class StoredChunk {
         public final File audioFile;
+        public final int chunkIndex;
         public final String sha256;
         public final long startCharacter;
         public final long endCharacter;
         public final boolean finalChunk;
         public final boolean alreadyPresent;
 
-        private StoredChunk(File audioFile, String sha256, long startCharacter,
+        private StoredChunk(File audioFile, int chunkIndex, String sha256, long startCharacter,
                             long endCharacter, boolean finalChunk, boolean alreadyPresent) {
             this.audioFile = audioFile;
+            this.chunkIndex = chunkIndex;
             this.sha256 = sha256;
             this.startCharacter = startCharacter;
             this.endCharacter = endCharacter;
@@ -81,7 +83,7 @@ public final class PlaybackAudioChunkCache {
                 if (!digest.equals(oldHash) || target.length() != audio.length) {
                     throw new IOException("chunk index already contains different audio; refusing to mix stream attempts");
                 }
-                return new StoredChunk(target, digest,
+                return new StoredChunk(target, chunkIndex, digest,
                         parseLong(saved, "startCharacter"), parseLong(saved, "endCharacter"),
                         Boolean.parseBoolean(saved.getProperty("finalChunk", "false")), true);
             }
@@ -107,7 +109,7 @@ public final class PlaybackAudioChunkCache {
                 target.delete();
                 throw failure;
             }
-            return new StoredChunk(target, digest, startCharacter, endCharacter, finalChunk, false);
+            return new StoredChunk(target, chunkIndex, digest, startCharacter, endCharacter, finalChunk, false);
         }
     }
 
@@ -132,13 +134,28 @@ public final class PlaybackAudioChunkCache {
                 long bytes = parseLong(p, "bytes");
                 String hash = p.getProperty("sha256", "");
                 if (!audio.isFile() || bytes != audio.length() || !sha256(audio).equals(hash)) continue;
-                verified.add(new StoredChunk(audio, hash, parseLong(p, "startCharacter"),
+                int chunkIndex = Integer.parseInt(stem);
+                verified.add(new StoredChunk(audio, chunkIndex, hash, parseLong(p, "startCharacter"),
                         parseLong(p, "endCharacter"), Boolean.parseBoolean(p.getProperty("finalChunk", "false")), true));
             } catch (RuntimeException | IOException ignored) {
                 // A corrupt checkpoint is not a completed chunk.
             }
         }
         return verified.toArray(new StoredChunk[0]);
+    }
+
+    /**
+     * A chapter is complete only when chunk numbering starts at zero, has no
+     * gaps, and exactly the last verified chunk carries the final marker.
+     * This prevents an interrupted/retried stream from being assembled early.
+     */
+    public static boolean isChapterComplete(StoredChunk[] chunks) {
+        if (chunks == null || chunks.length == 0) return false;
+        for (int i = 0; i < chunks.length; i++) {
+            if (chunks[i] == null || chunks[i].chunkIndex != i) return false;
+            if (i < chunks.length - 1 && chunks[i].finalChunk) return false;
+        }
+        return chunks[chunks.length - 1].finalChunk;
     }
 
     private static Properties load(File file) throws IOException {
