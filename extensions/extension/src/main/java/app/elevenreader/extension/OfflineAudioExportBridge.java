@@ -14,6 +14,8 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.res.Resources;
 import android.util.Base64;
 import android.util.Log;
 import android.widget.Toast;
@@ -134,6 +136,47 @@ public final class OfflineAudioExportBridge {
     private static volatile boolean workManagerInitializationAttempted;
 
     /**
+     * The Morphe extension contributes WorkManager DEX classes but cannot merge the AAR's
+     * resources. WorkManager 2.10.0 reads androidx.work.R.bool.workmanager_test_configuration
+     * while creating its database. Its compiled resource ID can therefore resolve to an
+     * unrelated host resource (observed on ElevenReader as a String), causing getBoolean()
+     * to throw before scheduling starts.
+     *
+     * This context supplies the only correct production value for that WorkManager-only
+     * switch (false) while leaving every other host resource lookup unchanged. Returning
+     * this wrapper from getApplicationContext() is important because WorkManager unwraps
+     * the context before it creates WorkDatabase.
+     */
+    private static final class WorkManagerResourceContext extends ContextWrapper {
+        private final Resources workManagerResources;
+
+        WorkManagerResourceContext(Context base) {
+            super(base);
+            Resources source = base.getResources();
+            workManagerResources = new Resources(
+                    source.getAssets(), source.getDisplayMetrics(), source.getConfiguration()) {
+                @Override
+                public boolean getBoolean(int id) throws NotFoundException {
+                    if (id == androidx.work.R.bool.workmanager_test_configuration) {
+                        return false;
+                    }
+                    return super.getBoolean(id);
+                }
+            };
+        }
+
+        @Override
+        public Resources getResources() {
+            return workManagerResources;
+        }
+
+        @Override
+        public Context getApplicationContext() {
+            return this;
+        }
+    }
+
+    /**
      * Initialize lazily on the first exporter action, after the host Application has
      * completed startup. Never run WorkManager initialization from attachBaseContext:
      * that is too early for this host and can prevent ElevenReader itself from launching.
@@ -147,8 +190,10 @@ public final class OfflineAudioExportBridge {
         synchronized (WORK_MANAGER_INIT_LOCK) {
             if (!workManagerInitializationAttempted) {
                 try {
-                    WorkManager.initialize(appContext, new Configuration.Builder().build());
+                    Context workManagerContext = new WorkManagerResourceContext(appContext);
+                    WorkManager.initialize(workManagerContext, new Configuration.Builder().build());
                     CrashLogProvider.recordEvent("work_manager_initialized_on_demand");
+                    CrashLogProvider.recordEvent("work_manager_test_configuration_forced_false");
                 } catch (IllegalStateException alreadyInitialized) {
                     // Another host component may have initialized it first. Do not
                     // recurse through this lazy initializer while holding the lock.
