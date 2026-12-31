@@ -70,6 +70,7 @@ public final class OfflineAudioExportBridge {
     private static final String PREF_PENDING = "pending";
     private static final String PREF_READ_ID = "read_id";
     private static final String PREF_VOICE_ID = "voice_id";
+    private static final String PREF_PAUSED = "paused";
 
     private OfflineAudioExportBridge() {}
 
@@ -131,7 +132,8 @@ public final class OfflineAudioExportBridge {
             autoExportReadId = preferences.getString(PREF_READ_ID, null);
             autoExportVoiceId = preferences.getString(PREF_VOICE_ID, null);
         }
-        if (autoExportPending && currentReadMeta != null
+        if (autoExportPending && !preferences.getBoolean(PREF_PAUSED, false)
+                && currentReadMeta != null
                 && sameRead(autoExportReadId, currentReadMeta) && isOfflineReady(currentReadMeta)) {
             String actualVoiceId = voiceIdOf(currentReadMeta);
             if (autoExportVoiceId != null && !autoExportVoiceId.equals(actualVoiceId)) {
@@ -153,6 +155,7 @@ public final class OfflineAudioExportBridge {
                 .putBoolean(PREF_PENDING, autoExportPending)
                 .putString(PREF_READ_ID, readId)
                 .putString(PREF_VOICE_ID, voiceId)
+                .putBoolean(PREF_PAUSED, false)
                 .apply();
     }
 
@@ -162,7 +165,7 @@ public final class OfflineAudioExportBridge {
         autoExportVoiceId = null;
         if (context != null) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-                    .remove(PREF_PENDING).remove(PREF_READ_ID).remove(PREF_VOICE_ID).apply();
+                    .remove(PREF_PENDING).remove(PREF_READ_ID).remove(PREF_VOICE_ID).remove(PREF_PAUSED).apply();
         }
     }
 
@@ -281,8 +284,10 @@ public final class OfflineAudioExportBridge {
                         ? failure.getClass().getSimpleName() : failure.getMessage();
                 activity.runOnUiThread(() -> {
                     autoExportRunning = false;
-                    // Keep the pending book/voice checkpoint. A later foreground
-                    // resume or explicit Retry can continue from verified chapters.
+                    // Keep the pending book/voice checkpoint, but pause automatic retries.
+                    // The user can explicitly retry from the Downloaded action.
+                    activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                            .putBoolean(PREF_PAUSED, true).apply();
                     if (progress.isShowing()) progress.dismiss();
                     new AlertDialog.Builder(activity).setTitle("Export paused")
                             .setMessage(failureMessage + "\n\nCompleted chapter checkpoints have been kept. You can retry without exporting completed chapters again.")
