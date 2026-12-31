@@ -74,7 +74,7 @@ def make_many_chapter_archive(path: Path, count: int) -> None:
         size = audio.stat().st_size
         properties = [
             "schema=2",
-            f"bookTitle={base64.b64encode(b'3,000 chapter test').decode()}",
+            f"bookTitle={base64.b64encode(f'{count:,} chapter test'.encode()).decode()}",
             "readId=test-read-3000",
             "voiceId=test-voice",
             f"totalChapters={count}",
@@ -190,6 +190,24 @@ class OfflineExportTests(unittest.TestCase):
             self.assertTrue(output.is_file())
             self.assertEqual(result["chapter_count"], 3000)
             self.assertEqual(result["generated_chapter_count"], 3000)
+
+    def test_assembler_preserves_ten_thousand_chapters(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive_path = root / "ten-thousand.zip"
+            output = root / "ten-thousand.m4b"
+            make_many_chapter_archive(archive_path, 10_000)
+            result = assemble_archive(archive_path, output, "64k")
+            self.assertTrue(output.is_file())
+            self.assertEqual(result["chapter_count"], 10_000)
+            self.assertEqual(result["generated_chapter_count"], 10_000)
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_chapters", "-of", "json", str(output)],
+                check=True, capture_output=True, text=True,
+            )
+            chapters = json.loads(probe.stdout).get("chapters", [])
+            self.assertEqual(len(chapters), 10_000)
+            self.assertEqual(chapters[-1]["tags"]["title"], "Chapter 10000")
 
     def test_complete_archive_builds_chaptered_m4b(self):
         with tempfile.TemporaryDirectory() as temp:
