@@ -94,13 +94,14 @@ public final class CrashLogProvider {
         }
     }
 
-    /** Records a startup checkpoint without changing the protected code path. */
-    public static void checkpoint(String stage) {
-        String message = "STARTUP_CHECKPOINT stage=" + stage
-                + " time=" + System.currentTimeMillis()
-                + " pid=" + Process.myPid();
-        Log.i(TAG, message);
-        append(message);
+    /** Checkpoint immediately before the original PairIP license check. */
+    public static void beforePairIpLicense(Context context) {
+        checkpoint("before_pairip_license");
+    }
+
+    /** Checkpoint immediately after the original PairIP license check returns. */
+    public static void afterPairIpLicense(Context context) {
+        checkpoint("after_pairip_license");
     }
 
     private static void installCrashHandler() {
