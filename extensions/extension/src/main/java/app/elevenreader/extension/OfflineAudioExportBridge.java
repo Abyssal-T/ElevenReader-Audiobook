@@ -75,6 +75,26 @@ public final class OfflineAudioExportBridge {
     private static final String PREF_PAUSED_READ_ID = "paused_read_id";
     private static final String PREF_PAUSED_VOICE_ID = "paused_voice_id";
     private static final String PREF_AUTO_EXPORT = "auto_export_enabled";
+    private static final class ExportSelection {
+        final Set<Integer> chapters;
+        final String key;
+        ExportSelection(Set<Integer> selected, int total) {
+            if (selected == null || selected.isEmpty() || selected.size() == total) {
+                chapters = null;
+                key = "all";
+            } else {
+                chapters = new HashSet<>(selected);
+                List<Integer> ordered = new ArrayList<>(chapters);
+                Collections.sort(ordered);
+                StringBuilder signature = new StringBuilder();
+                for (Integer index : ordered) signature.append(index).append(',');
+                key = sha256(signature.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                        .substring(0, 16);
+            }
+        }
+        boolean includes(int index) { return chapters == null || chapters.contains(index); }
+    }
+
 
     private OfflineAudioExportBridge() {}
 
@@ -235,7 +255,8 @@ public final class OfflineAudioExportBridge {
         new AlertDialog.Builder(activity)
                 .setTitle("Offline audio export")
                 .setItems(new String[] {
-                        "Create / resume M4B audiobook",
+                        "Create / resume M4B audiobook (all chapters)",
+                        "Choose chapters / start / end",
                         "View export progress",
                         "Remove offline download",
                         "Debug / crash log",
@@ -244,8 +265,10 @@ public final class OfflineAudioExportBridge {
                     if (which == 0) {
                         beginExport(activity);
                     } else if (which == 1) {
-                        showExportStatus(activity);
+                        showChapterSelection(activity);
                     } else if (which == 2) {
+                        showExportStatus(activity);
+                    } else if (which == 3) {
                         new AlertDialog.Builder(activity)
                                 .setTitle("Remove offline download?")
                                 .setMessage("This removes ElevenReader's offline copy. Any completed export checkpoints are kept.")
@@ -255,7 +278,7 @@ public final class OfflineAudioExportBridge {
                                 })
                                 .setNegativeButton("Cancel", null)
                                 .show();
-                    } else if (which == 3) {
+                    } else if (which == 4) {
                         CrashLogProvider.showLogDialog(activity);
                     }
                 }).show();
@@ -457,6 +480,10 @@ public final class OfflineAudioExportBridge {
     }
 
     private static void beginExport(Activity activity) {
+        beginExport(activity, null);
+    }
+
+    private static void beginExport(Activity activity, ExportSelection selection) {
         if (autoExportRunning || activity.isFinishing()) return;
         final Object readMetaForExport = currentReadMeta;
         if (readMetaForExport == null || !hasReadMetaShape(readMetaForExport)) {
@@ -484,16 +511,20 @@ public final class OfflineAudioExportBridge {
         Thread worker = new Thread(() -> {
             try {
                 File directory = new File(activity.getFilesDir(), "elevenreader-exports");
+                final long exportStarted = android.os.SystemClock.elapsedRealtime();
+                final EtaTracker eta = new EtaTracker();
                 File chapterDirectory = exportReadMeta(activity.getApplicationContext(), readMetaForExport, directory,
                         (completed, total) -> activity.runOnUiThread(() -> {
                             if (progress.isShowing()) {
                                 progress.setMax(Math.max(1, total));
                                 progress.setProgress(completed);
+                                String remaining = eta.update(completed, total, exportStarted);
                                 progress.setMessage(completed >= total
                                         ? "Preparing on-device M4B assembly…"
-                                        : "Collecting chapters: " + completed + " / " + total);
+                                        : "Collecting chapters: " + completed + " / " + total
+                                                + (remaining.isEmpty() ? "" : "\nETA: " + remaining));
                             }
-                        }), cancelRequested);
+                        }), cancelRequested, selection);
                 String bookTitle = (String) readMetaForExport.getClass().getMethod("getTitle").invoke(readMetaForExport);
                 String readId = readIdOf(readMetaForExport);
                 String outputBase = safeBookName(bookTitle);
@@ -503,7 +534,10 @@ public final class OfflineAudioExportBridge {
                         new M4bAssembler.StageListener() {
                             @Override public void onStage(String stage) {
                                 activity.runOnUiThread(() -> {
-                                    if (progress.isShowing()) progress.setMessage(stage);
+                                    if (progress.isShowing()) {
+                                        String remaining = eta.update(percentForEta(progress), 100, exportStarted);
+                                        progress.setMessage(stage + (remaining.isEmpty() ? "" : "\nETA: " + remaining));
+                                    }
                                 });
                             }
                             @Override public void onProgress(int percent) {
@@ -511,6 +545,9 @@ public final class OfflineAudioExportBridge {
                                     if (progress.isShowing()) {
                                         progress.setMax(100);
                                         progress.setProgress(percent);
+                                        String remaining = eta.update(percent, 100, exportStarted);
+                                        progress.setMessage("Assembling M4B: " + percent + "%"
+                                                + (remaining.isEmpty() ? "" : "\nETA: " + remaining));
                                     }
                                 });
                             }
@@ -799,7 +836,8 @@ public final class OfflineAudioExportBridge {
 
     private static File exportReadMeta(
             Context context, Object readMeta, File outputDirectory,
-            ExportProgressListener progressListener, AtomicBoolean cancelSignal
+            ExportProgressListener progressListener, AtomicBoolean cancelSignal,
+            ExportSelection selection
     ) throws IOException, JSONException {
         if (readMeta == null) throw new IllegalArgumentException("Current book metadata is unavailable.");
         try {
@@ -840,7 +878,7 @@ public final class OfflineAudioExportBridge {
             if (progressListener != null) progressListener.onProgress(0, chapters.length());
             return exportOfflineBook(context, readId, voiceId, title, author, narrator,
                     language, genre, publicationDate, description, coverUrl, chapters,
-                    outputDirectory, progressListener, cancelSignal);
+                    outputDirectory, progressListener, cancelSignal, selection);
         } catch (IOException | JSONException failure) {
             throw failure;
         } catch (ReflectiveOperationException | ClassCastException failure) {
@@ -884,7 +922,8 @@ public final class OfflineAudioExportBridge {
             JSONArray chapters,
             File outputDirectory,
             ExportProgressListener progressListener,
-            AtomicBoolean cancelSignal
+            AtomicBoolean cancelSignal,
+            ExportSelection selection
     ) throws IOException, JSONException {
         if (context == null) throw new IllegalArgumentException("Context is required.");
         requireSafeSegment(readId, "readId");
@@ -949,9 +988,21 @@ public final class OfflineAudioExportBridge {
                 rows.set(i, new ChapterRow(i, row.title, row.start, row.end));
             }
         }
+        if (selection != null && selection.chapters != null) {
+            List<ChapterRow> chosen = new ArrayList<>();
+            for (ChapterRow row : rows) if (selection.includes(row.index)) chosen.add(row);
+            if (chosen.isEmpty()) throw new IOException("Select at least one chapter to export.");
+            rows.clear();
+            for (int i = 0; i < chosen.size(); i++) {
+                ChapterRow row = chosen.get(i);
+                rows.add(new ChapterRow(i, row.title, row.start, row.end));
+            }
+        }
 
+        String selectionSuffix = selection == null || "all".equals(selection.key)
+                ? "" : "-sel-" + selection.key;
         File bookDirectory = new File(outputDirectory,
-                safeBookName(readId) + "-" + safeBookName(voiceId));
+                safeBookName(readId) + "-" + safeBookName(voiceId) + selectionSuffix);
         if (!bookDirectory.isDirectory() && !bookDirectory.mkdirs()) {
             throw new IOException("Could not create the book checkpoint directory.");
         }
