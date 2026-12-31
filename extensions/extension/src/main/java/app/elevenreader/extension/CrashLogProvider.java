@@ -171,33 +171,130 @@ public final class CrashLogProvider {
         append("EVENT " + new Date() + " " + (message == null ? "" : message));
     }
 
-    /** Shows a selectable text box, copy action, and full .txt save/share action. */
+    /** Shows a small initial tail and loads older text only when requested. */
     public static void showLogDialog(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
-        String visibleText = readLogTail();
-        ScrollView scroll = new ScrollView(activity);
-        TextView logText = new TextView(activity);
-        logText.setText(visibleText);
+        final int pageBytes = 16 * 1024;
+        final int maxVisibleBytes = 64 * 1024;
+        final long[] nextOffset = { logFile != null && logFile.isFile() ? logFile.length() : 0L };
+        final StringBuilder visible = new StringBuilder();
+        final TextView logText = new TextView(activity);
+        long initialStart = Math.max(0L, nextOffset[0] - pageBytes);
+        logText.setText(readLogRange(initialStart, nextOffset[0]));
+        visible.append(logText.getText());
+        nextOffset[0] = initialStart;
         logText.setTextIsSelectable(true);
         logText.setTextSize(11f);
         logText.setGravity(Gravity.TOP | Gravity.START);
         logText.setPadding(20, 16, 20, 16);
+
+        ScrollView scroll = new ScrollView(activity);
         scroll.addView(logText, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        android.widget.LinearLayout content = new android.widget.LinearLayout(activity);
+        content.setOrientation(android.widget.LinearLayout.VERTICAL);
+        content.addView(scroll, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        android.widget.Button loadOlder = new android.widget.Button(activity);
+        loadOlder.setText("Load older entries");
+        loadOlder.setOnClickListener(v -> {
+            if (logFile == null || nextOffset[0] <= 0L) {
+                loadOlder.setEnabled(false);
+                return;
+            }
+            long end = nextOffset[0];
+            long start = Math.max(0L, end - pageBytes);
+            String older = readLogRange(start, end);
+            int remaining = maxVisibleBytes - visible.length();
+            if (older.length() > remaining) {
+                older = older.substring(Math.max(0, older.length() - Math.max(0, remaining)));
+                loadOlder.setEnabled(false);
+                loadOlder.setText("Display limit reached — save full log");
+            }
+            visible.insert(0, older);
+            logText.setText(visible.toString());
+            nextOffset[0] = start;
+            if (start == 0L) {
+                loadOlder.setEnabled(false);
+                loadOlder.setText("Beginning of log");
+            }
+            scroll.post(() -> scroll.fullScroll(android.view.View.FOCUS_UP));
+        });
+        content.addView(loadOlder);
+
+        android.widget.Button clear = new android.widget.Button(activity);
+        clear.setText("Clear all log history");
+        clear.setOnClickListener(v -> confirmClearLog(activity));
+        content.addView(clear);
 
         new AlertDialog.Builder(activity)
                 .setTitle("ElevenReader debug log")
-                .setView(scroll)
+                .setView(content)
                 .setPositiveButton("Copy visible text", (dialog, which) -> {
                     ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
                     if (clipboard != null) {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("ElevenReader debug log", visibleText));
+                        clipboard.setPrimaryClip(ClipData.newPlainText("ElevenReader debug log", visible.toString()));
                         Toast.makeText(activity, "Visible log text copied", Toast.LENGTH_SHORT).show();
                     }
                 })
                 .setNeutralButton("Save full .txt", (dialog, which) -> shareLog(activity))
                 .setNegativeButton("Close", null)
                 .show();
+    }
+
+    private static void confirmClearLog(Activity activity) {
+        new AlertDialog.Builder(activity)
+                .setTitle("Clear diagnostic log?")
+                .setMessage("This deletes the current log and all rotated log history. New logging will continue.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear", (dialog, which) -> {
+                    if (clearAllLogs()) {
+                        Toast.makeText(activity, "Diagnostic log cleared", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(activity, "Unable to clear diagnostic log", Toast.LENGTH_LONG).show();
+                    }
+                }).show();
+    }
+
+    private static boolean clearAllLogs() {
+        synchronized (LOCK) {
+            if (logFile == null) return false;
+            boolean success = true;
+            for (int i = 1; i <= MAX_LOG_BACKUPS; i++) {
+                File backup = new File(logFile.getParentFile(), logFile.getName() + "." + i);
+                if (backup.exists() && !backup.delete()) success = false;
+            }
+            try (FileOutputStream output = new FileOutputStream(logFile, false)) {
+                output.write(("=== LOG CLEARED " + new Date() + " ===\\n")
+                        .getBytes(StandardCharsets.UTF_8));
+                output.getFD().sync();
+            } catch (Throwable failure) {
+                Log.e(TAG, "Unable to clear diagnostic log", failure);
+                success = false;
+            }
+            return success;
+        }
+    }
+
+    private static String readLogRange(long start, long end) {
+        if (logFile == null || !logFile.isFile() || end <= start) return "";
+        try (RandomAccessFile input = new RandomAccessFile(logFile, "r")) {
+            long length = input.length();
+            long safeStart = Math.max(0L, Math.min(start, length));
+            long safeEnd = Math.max(safeStart, Math.min(end, length));
+            input.seek(safeStart);
+            byte[] bytes = new byte[(int) (safeEnd - safeStart)];
+            input.readFully(bytes);
+            String result = new String(bytes, StandardCharsets.UTF_8);
+            if (safeStart > 0L) {
+                int newline = result.indexOf('\\n');
+                if (newline >= 0 && newline + 1 < result.length()) result = result.substring(newline + 1);
+            }
+            return result;
+        } catch (Throwable failure) {
+            return "Unable to read log range: " + failure;
+        }
     }
 
     /** Copies the complete log into Downloads and opens Android's share sheet. */
