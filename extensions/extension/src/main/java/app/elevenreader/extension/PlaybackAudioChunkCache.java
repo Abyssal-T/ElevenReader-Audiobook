@@ -35,9 +35,10 @@ public final class PlaybackAudioChunkCache {
         public final long endCharacter;
         public final boolean finalChunk;
         public final boolean alreadyPresent;
+        public final String audioFormat;
 
         private StoredChunk(File audioFile, int chunkIndex, String sha256, long startCharacter,
-                            long endCharacter, boolean finalChunk, boolean alreadyPresent) {
+                            long endCharacter, boolean finalChunk, boolean alreadyPresent, String audioFormat) {
             this.audioFile = audioFile;
             this.chunkIndex = chunkIndex;
             this.sha256 = sha256;
@@ -45,6 +46,7 @@ public final class PlaybackAudioChunkCache {
             this.endCharacter = endCharacter;
             this.finalChunk = finalChunk;
             this.alreadyPresent = alreadyPresent;
+            this.audioFormat = audioFormat;
         }
     }
 
@@ -76,6 +78,7 @@ public final class PlaybackAudioChunkCache {
             File target = new File(chapter, stem + ".audio");
             File metadata = new File(chapter, stem + ".properties");
             String digest = sha256(audio);
+            String audioFormat = detectAudioFormat(audio);
 
             if (target.isFile() && metadata.isFile()) {
                 Properties saved = load(metadata);
@@ -84,12 +87,13 @@ public final class PlaybackAudioChunkCache {
                         || parseLong(saved, "bytes") != audio.length || !sha256(target).equals(oldHash)
                         || parseLong(saved, "startCharacter") != startCharacter
                         || parseLong(saved, "endCharacter") != endCharacter
-                        || Boolean.parseBoolean(saved.getProperty("finalChunk", "false")) != finalChunk) {
+                        || Boolean.parseBoolean(saved.getProperty("finalChunk", "false")) != finalChunk
+                        || !audioFormat.equals(saved.getProperty("audioFormat", "unknown"))) {
                     throw new IOException("chunk index already contains different audio; refusing to mix stream attempts");
                 }
                 return new StoredChunk(target, chunkIndex, digest,
                         parseLong(saved, "startCharacter"), parseLong(saved, "endCharacter"),
-                        Boolean.parseBoolean(saved.getProperty("finalChunk", "false")), true);
+                        Boolean.parseBoolean(saved.getProperty("finalChunk", "false")), true, audioFormat);
             }
 
             File audioTemp = new File(chapter, stem + ".audio.partial");
@@ -102,6 +106,7 @@ public final class PlaybackAudioChunkCache {
             properties.setProperty("startCharacter", Long.toString(startCharacter));
             properties.setProperty("endCharacter", Long.toString(endCharacter));
             properties.setProperty("finalChunk", Boolean.toString(finalChunk));
+            properties.setProperty("audioFormat", audioFormat);
             try (FileOutputStream output = new FileOutputStream(metadataTemp)) {
                 properties.store(output, "ElevenReader generated playback chunk");
                 output.getFD().sync();
@@ -113,7 +118,7 @@ public final class PlaybackAudioChunkCache {
                 target.delete();
                 throw failure;
             }
-            return new StoredChunk(target, chunkIndex, digest, startCharacter, endCharacter, finalChunk, false);
+            return new StoredChunk(target, chunkIndex, digest, startCharacter, endCharacter, finalChunk, false, audioFormat);
         }
     }
 
@@ -140,7 +145,8 @@ public final class PlaybackAudioChunkCache {
                 if (!audio.isFile() || bytes != audio.length() || !sha256(audio).equals(hash)) continue;
                 int chunkIndex = Integer.parseInt(stem);
                 verified.add(new StoredChunk(audio, chunkIndex, hash, parseLong(p, "startCharacter"),
-                        parseLong(p, "endCharacter"), Boolean.parseBoolean(p.getProperty("finalChunk", "false")), true));
+                        parseLong(p, "endCharacter"), Boolean.parseBoolean(p.getProperty("finalChunk", "false")), true,
+                        p.getProperty("audioFormat", "unknown")));
             } catch (RuntimeException | IOException ignored) {
                 // A corrupt checkpoint is not a completed chunk.
             }
@@ -163,6 +169,30 @@ public final class PlaybackAudioChunkCache {
             previousEnd = chunks[i].endCharacter;
         }
         return chunks[chunks.length - 1].finalChunk;
+    }
+
+    /**
+     * Detects common elementary/container audio signatures without assuming MP3.
+     * Unknown chunks are retained as .audio for later FFmpeg probing; they are
+     * never mislabeled as MP3. Later chunks may lack a container header, so
+     * callers should use the first chunk's format as the chapter hint.
+     */
+    public static String detectAudioFormat(byte[] data) {
+        if (data == null || data.length < 4) return "unknown";
+        if (data.length >= 3 && data[0] == 'I' && data[1] == 'D' && data[2] == '3') return "mp3";
+        int a = data[0] & 0xff, b = data[1] & 0xff;
+        if (a == 0xff && (b & 0xe0) == 0xe0) {
+            int layer = (b >> 1) & 0x03;
+            return layer == 0 ? "aac" : "mp3";
+        }
+        if (data[0] == 'O' && data[1] == 'g' && data[2] == 'g' && data[3] == 'S') return "ogg";
+        if (data[0] == 'f' && data[1] == 'L' && data[2] == 'a' && data[3] == 'C') return "flac";
+        if (data.length >= 12 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F'
+                && data[8] == 'W' && data[9] == 'A' && data[10] == 'V' && data[11] == 'E') return "wav";
+        if (data.length >= 8 && data[4] == 'f' && data[5] == 't' && data[6] == 'y' && data[7] == 'p') return "m4a";
+        if ((data[0] & 0xff) == 0x1a && (data[1] & 0xff) == 0x45
+                && (data[2] & 0xff) == 0xdf && (data[3] & 0xff) == 0xa3) return "webm";
+        return "unknown";
     }
 
     private static Properties load(File file) throws IOException {
