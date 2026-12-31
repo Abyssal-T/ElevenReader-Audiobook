@@ -497,6 +497,7 @@ public final class CrashLogProvider {
                 }
                 append("streaming_uri_opaque_recovery scheme=" + normalizedScheme
                         + " payload_length=" + encodedPart.length()
+                        + " payload_shape=" + opaquePayloadShape(encodedPart)
                         + " candidate_found=" + (candidate != null));
             }
             if (!isValidStreamingUrl(candidate)) {
@@ -514,6 +515,39 @@ public final class CrashLogProvider {
             inspectStreamingUriArgument(original);
             return original;
         }
+    }
+
+
+    /** Describe an opaque URI payload without recording any payload characters or values. */
+    private static String opaquePayloadShape(String value) {
+        if (value == null || value.isEmpty()) return "empty";
+        boolean ascii = true;
+        boolean alnum = true;
+        boolean base64Url = true;
+        int slash = 0;
+        int colon = 0;
+        int percent = 0;
+        int question = 0;
+        int equals = 0;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c > 0x7e || c < 0x20) ascii = false;
+            if (!Character.isLetterOrDigit(c)) alnum = false;
+            if (!(Character.isLetterOrDigit(c) || c == '-' || c == '_' || c == '=')) base64Url = false;
+            if (c == '/') slash++;
+            else if (c == ':') colon++;
+            else if (c == '%') percent++;
+            else if (c == '?') question++;
+            else if (c == '=') equals++;
+        }
+        String prefix = value.startsWith("https:") || value.startsWith("http:")
+                ? "http_scheme" : value.startsWith("wss:") || value.startsWith("ws:")
+                ? "ws_scheme" : value.startsWith("//") ? "network_path"
+                : value.startsWith("/") ? "absolute_path" : "other";
+        return "prefix=" + prefix + ",ascii=" + ascii + ",alnum=" + alnum
+                + ",base64url_chars=" + base64Url + ",slash_count=" + slash
+                + ",colon_count=" + colon + ",percent_count=" + percent
+                + ",question_count=" + question + ",equals_count=" + equals;
     }
 
     private static boolean isSupportedStreamingScheme(String scheme) {
