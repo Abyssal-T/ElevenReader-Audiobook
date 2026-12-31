@@ -52,6 +52,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Constructor;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.TimeUnit;
+import androidx.work.Configuration;
 import androidx.work.BackoffPolicy;
 import androidx.work.Constraints;
 import androidx.work.Data;
@@ -128,6 +129,41 @@ public final class OfflineAudioExportBridge {
         boolean includes(int index) { return chapters == null || chapters.contains(index); }
     }
 
+
+    private static final Object WORK_MANAGER_INIT_LOCK = new Object();
+    private static volatile boolean workManagerInitializationAttempted;
+
+    /**
+     * ElevenReader's merged manifest disables WorkManager's AndroidX Startup initializer.
+     * Morphe extensions cannot replace the host Application with Configuration.Provider,
+     * so initialize WorkManager explicitly from the host Application.attachBaseContext hook.
+     */
+    public static void initializeWorkManager(Context context) {
+        if (context == null || workManagerInitializationAttempted) return;
+        synchronized (WORK_MANAGER_INIT_LOCK) {
+            if (workManagerInitializationAttempted) return;
+            Context appContext = context.getApplicationContext();
+            try {
+                WorkManager.initialize(appContext, new Configuration.Builder().build());
+                CrashLogProvider.recordEvent("work_manager_initialized_manually");
+            } catch (IllegalStateException alreadyInitialized) {
+                // A host-provided initializer may have won the startup race.
+                try {
+                    WorkManager.getInstance(appContext);
+                    CrashLogProvider.recordEvent("work_manager_already_initialized");
+                } catch (Throwable unavailable) {
+                    CrashLogProvider.recordEvent("work_manager_initialization_failed="
+                            + unavailable.getClass().getSimpleName());
+                    throw unavailable;
+                }
+            } catch (Throwable failure) {
+                CrashLogProvider.recordEvent("work_manager_initialization_failed="
+                        + failure.getClass().getSimpleName());
+                throw failure;
+            }
+            workManagerInitializationAttempted = true;
+        }
+    }
 
     private OfflineAudioExportBridge() {}
 
