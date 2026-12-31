@@ -1778,6 +1778,7 @@ public final class OfflineAudioExportBridge {
         if (!bookDirectory.isDirectory() && !bookDirectory.mkdirs()) {
             throw new IOException("Could not create the book checkpoint directory.");
         }
+        cleanupStaleCaptureDirectories(bookDirectory);
         downloadCover(context, coverUrl, bookDirectory);
         File manifestFile = new File(bookDirectory, "export-manifest.properties");
         Properties manifest = loadManifest(manifestFile, readId, voiceId, rows.size());
@@ -1805,7 +1806,7 @@ public final class OfflineAudioExportBridge {
                 ChapterRow first = group.get(0);
                 ChapterRow last = group.get(group.size() - 1);
                 File captureDirectory = new File(bookDirectory,
-                        "capture-range-" + first.index + "-" + last.index + "-" + groupNumber++);
+                        "capture-range-" + first.index + "-" + last.index + "-" + groupNumber++ + "-" + UUID.randomUUID().toString());
                 captureAndExportRange(isolatedService, readId, voiceId, group, captureDirectory,
                         bookDirectory, manifestFile, bookTitle, author, narrator, language, genre,
                         publicationDate, description, rows.size(), completed, progressListener, cancelSignal);
