@@ -60,6 +60,9 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         receiver = receiver_path.read_text(encoding="utf-8")
         self.assertIn("cancelExportFromNotification(context)", receiver)
         self.assertIn("PlaybackExportCancelReceiver", self.patch)
+        self.assertIn("PREF_UIDT_PROCESS_ID", self.bridge)
+        self.assertIn("PREF_PROCESS_ID, android.os.Process.myPid()", job)
+        self.assertIn("PREF_PROCESS_ID, -1", job)
 
     def test_uidt_system_stop_does_not_become_user_cancel(self):
         service_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"

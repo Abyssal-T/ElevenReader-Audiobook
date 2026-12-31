@@ -113,7 +113,7 @@ public final class PlaybackExportJobService extends JobService {
             active.cancelled.set(true);
             stopHeartbeat(active);
             preferences.edit().putBoolean(PREF_RUNNING, false)
-                    .putLong(PREF_HEARTBEAT, 0L)
+                    .putLong(PREF_HEARTBEAT, 0L).putInt(PREF_PROCESS_ID, -1)
                     .putString(PREF_STATE, "FAILED")
                     .putString(PREF_ERROR, failure.getMessage() == null
                             ? failure.getClass().getSimpleName() : failure.getMessage()).commit();
@@ -191,7 +191,7 @@ public final class PlaybackExportJobService extends JobService {
             stopHeartbeat(active);
             if (!active.stopped.get()) {
                 preferences.edit().putBoolean(PREF_RUNNING, false)
-                        .putLong(PREF_HEARTBEAT, 0L)
+                        .putLong(PREF_HEARTBEAT, 0L).putInt(PREF_PROCESS_ID, -1)
                         .putString(PREF_STATE, terminalState)
                         .putString(PREF_STAGE, terminalStage).commit();
                 jobFinished(parameters, retry);
