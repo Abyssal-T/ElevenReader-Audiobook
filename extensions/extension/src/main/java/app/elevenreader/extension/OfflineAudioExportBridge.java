@@ -57,6 +57,9 @@ public final class OfflineAudioExportBridge {
     public interface ExportProgressListener {
         void onProgress(int completed, int total);
     }
+    private interface CopyProgressListener {
+        void onProgress(long copiedBytes, long totalBytes);
+    }
 
     private static final int MAX_CHAPTERS = 100000;
     private static final int COPY_BUFFER = 1024 * 1024;
@@ -765,7 +768,19 @@ public final class OfflineAudioExportBridge {
                 activity.runOnUiThread(() -> {
                     if (progress.isShowing()) progress.setMessage("Saving verified M4B to Downloads…");
                 });
-                Uri downloadsUri = copyToDownloads(activity, m4b, cancelRequested);
+                Uri downloadsUri = copyToDownloads(activity, m4b, cancelRequested, (copied, total) ->
+                        activity.runOnUiThread(() -> {
+                            if (progress.isShowing() && total > 0) {
+                                int value = (int) Math.min(1000L, copied * 1000L / total);
+                                progress.setMax(1000);
+                                progress.setProgress(value);
+                                String remaining = eta.update(value, 1000, exportStarted);
+                                progress.setMessage("Saving M4B to Downloads: "
+                                        + android.text.format.Formatter.formatFileSize(activity, copied)
+                                        + " / " + android.text.format.Formatter.formatFileSize(activity, total)
+                                        + (remaining.isEmpty() ? "" : "\\nETA: " + remaining));
+                            }
+                        }));
                 if (downloadsUri != null) cleanupPrivateWorkspace(chapterDirectory, m4b);
                 activity.runOnUiThread(() -> {
                     autoExportRunning = false;
@@ -1363,7 +1378,8 @@ public final class OfflineAudioExportBridge {
         moveReplacing(temp, file);
     }
 
-    private static Uri copyToDownloads(Context context, File source, AtomicBoolean cancelSignal) throws IOException {
+    private static Uri copyToDownloads(Context context, File source, AtomicBoolean cancelSignal,
+                                        CopyProgressListener progressListener) throws IOException {
         if (Build.VERSION.SDK_INT < 29) return null;
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, source.getName());
@@ -1377,9 +1393,13 @@ public final class OfflineAudioExportBridge {
             if (output == null) throw new IOException("Could not open the Downloads export.");
             byte[] buffer = new byte[COPY_BUFFER];
             int count;
+            long copied = 0L;
+            long total = source.length();
             while ((count = input.read(buffer)) != -1) {
                 if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
                 output.write(buffer, 0, count);
+                copied += count;
+                if (progressListener != null) progressListener.onProgress(copied, total);
             }
             output.flush();
         } catch (Throwable failure) {
