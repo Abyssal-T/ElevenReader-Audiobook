@@ -759,6 +759,7 @@ public final class OfflineAudioExportBridge {
                 : String.valueOf(action);
         Activity activity = getCurrentActivity();
         if ("DOWNLOAD".equals(actionName) || "RETRY_DOWNLOAD".equals(actionName)) {
+            CrashLogProvider.recordEvent("m4b_export_download_action_received");
             if (activity != null && !activity.isFinishing()) {
                 beginExport(activity, null, false);
             } else {
@@ -1682,7 +1683,9 @@ public final class OfflineAudioExportBridge {
             return;
         }
         try {
+            CrashLogProvider.recordEvent("m4b_export_begin_entered");
             JSONObject request = buildExportRequest(readMetaForExport, selection);
+            CrashLogProvider.recordEvent("m4b_export_request_metadata_built");
             String readId = request.getString("readId");
             String voiceId = request.getString("voiceId");
             String selectionKey = request.optString("selectionKey", "all");
@@ -1706,13 +1709,22 @@ public final class OfflineAudioExportBridge {
             activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                     .putString(PREF_REQUEST_PATH, requestFile.getAbsolutePath())
                     .putString(PREF_WORK_NAME, workName)
-                    .apply();
+                    .commit();
+            CrashLogProvider.recordEvent("m4b_export_request_persisted");
             enqueueExportWork(activity.getApplicationContext(), requestFile, workName, true);
+            CrashLogProvider.recordEvent("m4b_export_enqueue_returned");
             Toast.makeText(activity, "M4B export started. Progress is shown in the notification.", Toast.LENGTH_LONG).show();
         } catch (Throwable failure) {
-            new AlertDialog.Builder(activity).setTitle("Export could not start")
-                    .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
-                    .setPositiveButton("OK", null).show();
+            CrashLogProvider.recordException("m4b_export_begin_failed", failure);
+            CrashLogProvider.recordEvent("m4b_export_begin_failed=" + failure.getClass().getName());
+            try {
+                new AlertDialog.Builder(activity).setTitle("Export could not start")
+                        .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
+                        .setPositiveButton("OK", null).show();
+            } catch (Throwable dialogFailure) {
+                CrashLogProvider.recordException("m4b_export_error_dialog_failed", dialogFailure);
+                Log.e("ElevenReaderExport", "Could not show export failure dialog", dialogFailure);
+            }
         }
     }
 
