@@ -161,6 +161,7 @@ jobs:
           bundle_path = f"patches/build/libs/patches-{version}.mpp"
           required = {
               b"app/elevenreader/extension/PlaybackExportJobService": "Android 14+ user-initiated job service",
+              b"app/elevenreader/extension/PlaybackExportCancelReceiver": "export notification cancel receiver",
               b"app/elevenreader/extension/PlaybackExportWorker": "legacy WorkManager fallback worker",
               b"app/elevenreader/extension/M4bAssembler": "M4B assembler",
               b"app/elevenreader/extension/OfflineAudioExportBridge$WorkManagerResourceContext": "WorkManager resource context",
