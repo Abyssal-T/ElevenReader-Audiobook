@@ -11,7 +11,7 @@ import wave
 import zipfile
 
 from assemble_offline_export import M4BAssemblyError, assemble_archive, safe_extract, sha256_file
-from m4b_assembler import _should_faststart
+from m4b_assembler import _should_faststart, assemble_m4b
 
 
 def make_wav(path: Path, frequency: int, frame_count: int | None = None) -> None:
@@ -179,6 +179,40 @@ class OfflineExportTests(unittest.TestCase):
     def test_large_books_skip_faststart_second_full_file_copy(self):
         self.assertTrue(_should_faststart(15 * 60 * 60 * 1000, "96k"))
         self.assertFalse(_should_faststart(450 * 60 * 60 * 1000, "96k"))
+
+    def test_aac_chapters_are_stream_copied_into_m4b(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            wav = root / "source.wav"
+            aac = root / "chapter.m4a"
+            output = root / "chaptered.m4b"
+            make_wav(wav, 440)
+            subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav),
+                 "-c:a", "aac", "-b:a", "96k", str(aac)],
+                check=True, capture_output=True,
+            )
+            digest = sha256_file(aac)
+            result = assemble_m4b(
+                segments=[{
+                    "chapter_id": "aac-chapter", "chapter_title": "AAC Chapter",
+                    "chapter_ordinal": 0, "source_chapter_ordinal": 0,
+                    "segment_ordinal": 0, "path": str(aac), "sha256": digest,
+                }],
+                metadata={"title": "AAC copy test"},
+                output_path=output,
+            )
+            self.assertEqual(result["audio_codec"], "aac")
+            self.assertTrue(output.is_file())
+            def packet_hashes(path: Path) -> list[str]:
+                probe = subprocess.run(
+                    ["ffprobe", "-v", "error", "-select_streams", "a:0",
+                     "-show_packets", "-show_entries", "packet=data_hash",
+                     "-show_data_hash", "sha256", "-of", "csv=p=0", str(path)],
+                    check=True, capture_output=True, text=True,
+                )
+                return [line.strip() for line in probe.stdout.splitlines() if line.strip()]
+            self.assertEqual(packet_hashes(aac), packet_hashes(output))
 
     def test_assembler_preserves_three_thousand_chapters(self):
         with tempfile.TemporaryDirectory() as temp:
