@@ -80,7 +80,7 @@ public final class PlaybackAudioChunkCache {
             if (target.isFile() && metadata.isFile()) {
                 Properties saved = load(metadata);
                 String oldHash = saved.getProperty("sha256", "");
-                if (!digest.equals(oldHash) || target.length() != audio.length) {
+                if (!digest.equals(oldHash) || target.length() != audio.length\n                        || parseLong(saved, "startCharacter") != startCharacter\n                        || parseLong(saved, "endCharacter") != endCharacter\n                        || Boolean.parseBoolean(saved.getProperty("finalChunk", "false")) != finalChunk) {
                     throw new IOException("chunk index already contains different audio; refusing to mix stream attempts");
                 }
                 return new StoredChunk(target, chunkIndex, digest,
@@ -215,7 +215,7 @@ public final class PlaybackAudioChunkCache {
 
     private static void requireSegment(String value, String label) {
         if (value == null || value.trim().isEmpty() || ".".equals(value) || "..".equals(value)
-                || value.contains("/") || value.contains("\\\\") || value.indexOf(0) >= 0) {
+                || value.contains("/") || value.contains("\\") || value.indexOf(0) >= 0 || value.length() > 160) {
             throw new IllegalArgumentException("invalid " + label);
         }
     }
