@@ -134,34 +134,30 @@ public final class OfflineAudioExportBridge {
     private static volatile boolean workManagerInitializationAttempted;
 
     /**
-     * ElevenReader's merged manifest disables WorkManager's AndroidX Startup initializer.
-     * Morphe extensions cannot replace the host Application with Configuration.Provider,
-     * so initialize WorkManager explicitly from the host Application.attachBaseContext hook.
+     * Initialize lazily on the first exporter action, after the host Application has
+     * completed startup. Never run WorkManager initialization from attachBaseContext:
+     * that is too early for this host and can prevent ElevenReader itself from launching.
      */
-    public static void initializeWorkManager(Context context) {
-        if (context == null || workManagerInitializationAttempted) return;
+    private static WorkManager getWorkManager(Context context) {
+        if (context == null) throw new IllegalArgumentException("Application context is unavailable.");
+        Context appContext = context.getApplicationContext();
         synchronized (WORK_MANAGER_INIT_LOCK) {
-            if (workManagerInitializationAttempted) return;
-            Context appContext = context.getApplicationContext();
-            try {
-                WorkManager.initialize(appContext, new Configuration.Builder().build());
-                CrashLogProvider.recordEvent("work_manager_initialized_manually");
-            } catch (IllegalStateException alreadyInitialized) {
-                // A host-provided initializer may have won the startup race.
+            if (!workManagerInitializationAttempted) {
                 try {
-                    WorkManager.getInstance(appContext);
+                    WorkManager.initialize(appContext, new Configuration.Builder().build());
+                    CrashLogProvider.recordEvent("work_manager_initialized_on_demand");
+                } catch (IllegalStateException alreadyInitialized) {
+                    // Another host component may have initialized it first.
+                    getWorkManager(appContext);
                     CrashLogProvider.recordEvent("work_manager_already_initialized");
-                } catch (Throwable unavailable) {
+                } catch (Throwable failure) {
                     CrashLogProvider.recordEvent("work_manager_initialization_failed="
-                            + unavailable.getClass().getSimpleName());
-                    throw new IllegalStateException("WorkManager remains unavailable after initialization.", unavailable);
+                            + failure.getClass().getSimpleName());
+                    throw new IllegalStateException("Could not initialize export scheduling.", failure);
                 }
-            } catch (Throwable failure) {
-                CrashLogProvider.recordEvent("work_manager_initialization_failed="
-                        + failure.getClass().getSimpleName());
-                throw new IllegalStateException("Could not initialize WorkManager.", failure);
+                workManagerInitializationAttempted = true;
             }
-            workManagerInitializationAttempted = true;
+            return WorkManager.getInstance(appContext);
         }
     }
 
@@ -685,7 +681,7 @@ public final class OfflineAudioExportBridge {
         }
         new Thread(() -> {
             try {
-                List<WorkInfo> infos = WorkManager.getInstance(activity.getApplicationContext())
+                List<WorkInfo> infos = getWorkManager(activity.getApplicationContext())
                         .getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS);
                 if (infos != null) {
                     for (WorkInfo info : infos) {
@@ -854,7 +850,7 @@ public final class OfflineAudioExportBridge {
                 .setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
                 .build();
-        WorkManager.getInstance(context).enqueueUniqueWork(workName,
+        getWorkManager(context).enqueueUniqueWork(workName,
                 replace ? ExistingWorkPolicy.REPLACE : ExistingWorkPolicy.KEEP, request);
     }
 
@@ -912,7 +908,7 @@ public final class OfflineAudioExportBridge {
         if (activity == null) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String workName = preferences.getString(PREF_WORK_NAME, null);
-        if (workName != null) WorkManager.getInstance(activity.getApplicationContext()).cancelUniqueWork(workName);
+        if (workName != null) getWorkManager(activity.getApplicationContext()).cancelUniqueWork(workName);
         preferences.edit().putBoolean(PREF_PAUSED, true).apply();
         Toast.makeText(activity, "Export cancellation requested. Completed chapter checkpoints are kept.", Toast.LENGTH_LONG).show();
     }
@@ -1289,7 +1285,7 @@ public final class OfflineAudioExportBridge {
                 String savedWorkName = savedPreferences.getString(PREF_WORK_NAME, null);
                 if (savedWorkName != null) {
                     try {
-                        List<WorkInfo> infos = WorkManager.getInstance(activity.getApplicationContext())
+                        List<WorkInfo> infos = getWorkManager(activity.getApplicationContext())
                                 .getWorkInfosForUniqueWork(savedWorkName).get(10, TimeUnit.SECONDS);
                         if (infos != null && !infos.isEmpty()) {
                             WorkInfo info = infos.get(0);
@@ -1564,7 +1560,7 @@ public final class OfflineAudioExportBridge {
             SharedPreferences previousPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             String previousWorkName = previousPreferences.getString(PREF_WORK_NAME, null);
             if (previousWorkName != null && !previousWorkName.equals(workName)) {
-                try { WorkManager.getInstance(activity.getApplicationContext()).cancelUniqueWork(previousWorkName); }
+                try { getWorkManager(activity.getApplicationContext()).cancelUniqueWork(previousWorkName); }
                 catch (Throwable ignored) {}
             }
             persistPendingExport(activity, readId, voiceId);
