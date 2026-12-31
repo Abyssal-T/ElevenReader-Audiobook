@@ -33,6 +33,13 @@ val ffmpegNativeAar = configurations.create("ffmpegNativeAar") {
 
 val extractFfmpegNativeLibraries = tasks.register<Copy>("extractFfmpegNativeLibraries") {
     from({ zipTree(ffmpegNativeAar.singleFile) }) {
+        include("assets/THIRD-PARTY-NOTICES.txt")
+        eachFile {
+            relativePath = RelativePath(true, "native", "THIRD-PARTY-NOTICES.txt")
+        }
+        includeEmptyDirs = false
+    }
+    from({ zipTree(ffmpegNativeAar.singleFile) }) {
         include("jni/**/*.so")
         eachFile {
             val segments = relativePath.segments
