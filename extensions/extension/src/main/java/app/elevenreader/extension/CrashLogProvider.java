@@ -93,13 +93,13 @@ public final class CrashLogProvider extends ContentProvider {
                 if (logUri != null && resolver != null) {
                     try (OutputStream output = resolver.openOutputStream(logUri, "wa")) {
                         if (output != null) {
-                            output.write((value + "\\n").getBytes("UTF-8"));
+                            output.write((value + "\n").getBytes("UTF-8"));
                             output.flush();
                         }
                     }
                 } else if (logFile != null) {
                     try (FileOutputStream output = new FileOutputStream(logFile, true)) {
-                        output.write((value + "\\n").getBytes("UTF-8"));
+                        output.write((value + "\n").getBytes("UTF-8"));
                         output.flush();
                         output.getFD().sync();
                     }
@@ -114,7 +114,7 @@ public final class CrashLogProvider extends ContentProvider {
         Thread worker = new Thread(() -> {
             java.lang.Process process = null;
             try {
-                append("\\n=== LOGCAT DUMP: " + reason + " ===");
+                append("\n=== LOGCAT DUMP: " + reason + " ===");
                 process = new ProcessBuilder("logcat", "-d", "-v", "threadtime", "-t", "4000")
                         .redirectErrorStream(true).start();
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
