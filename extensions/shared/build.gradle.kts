@@ -4,6 +4,12 @@ dependencies {
 }
 
 android {
+    buildTypes {
+        getByName("release") {
+            // Apply the shared-runtime keep/no-obfuscation rules to this DEX as well.
+            proguardFiles("../proguard-rules.pro")
+        }
+    }
     namespace = "app.morphe.extension"
     compileSdk = 37
 
