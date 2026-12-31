@@ -1329,9 +1329,26 @@ public final class OfflineAudioExportBridge {
                 if (frameLength < 4 || position + frameLength > audio.length) {
                     throw new IOException("MP3 frame is truncated.");
                 }
-                frameOffsets.add(position);
-                frameTimes.add(elapsedMicros);
-                elapsedMicros += (samplesPerFrame * 1000000L) / sampleRate;
+                boolean metadataFrame = false;
+                if (frameOffsets.isEmpty()) {
+                    int crcBytes = ((header >>> 16) & 1) == 0 ? 2 : 0;
+                    int channelMode = (header >>> 6) & 3;
+                    int sideInfoBytes = mpeg1
+                            ? (channelMode == 3 ? 17 : 32)
+                            : (channelMode == 3 ? 9 : 17);
+                    int xingOffset = position + 4 + crcBytes + sideInfoBytes;
+                    metadataFrame = hasMarker(audio, xingOffset, "Xing")
+                            || hasMarker(audio, xingOffset, "Info")
+                            || hasMarker(audio, position + 36, "VBRI");
+                }
+                // Xing/Info/VBRI's first frame carries stream metadata, not audible
+                // samples. Exclude it from the alignment clock and start the exported
+                // chapter at the first real audio frame.
+                if (!metadataFrame) {
+                    frameOffsets.add(position);
+                    frameTimes.add(elapsedMicros);
+                    elapsedMicros += (samplesPerFrame * 1000000L) / sampleRate;
+                }
                 position += frameLength;
             }
             if (frameOffsets.isEmpty()) throw new IOException("No complete MP3 frames were found.");
@@ -1344,6 +1361,14 @@ public final class OfflineAudioExportBridge {
                 times[i] = frameTimes.get(i);
             }
             return new Mp3FrameIndex(offsets, times, position);
+        }
+
+        private static boolean hasMarker(byte[] data, int offset, String marker) {
+            if (offset < 0 || offset + 4 > data.length) return false;
+            for (int i = 0; i < 4; i++) {
+                if ((data[offset + i] & 0xff) != marker.charAt(i)) return false;
+            }
+            return true;
         }
 
         int byteOffsetAtMillis(long timeMs) {
