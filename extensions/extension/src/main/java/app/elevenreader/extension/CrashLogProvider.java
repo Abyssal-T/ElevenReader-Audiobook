@@ -288,7 +288,7 @@ public final class CrashLogProvider {
             input.readFully(bytes);
             String result = new String(bytes, StandardCharsets.UTF_8);
             if (safeStart > 0L) {
-                int newline = result.indexOf('\\n');
+                int newline = result.indexOf('\n');
                 if (newline >= 0 && newline + 1 < result.length()) result = result.substring(newline + 1);
             }
             return result;
