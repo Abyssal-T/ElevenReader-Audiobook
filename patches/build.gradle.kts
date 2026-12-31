@@ -5,7 +5,7 @@ import com.android.tools.r8.OutputMode
 import com.android.tools.r8.utils.ArchiveResourceProvider
 import ru.vyarus.gradle.plugin.animalsniffer.AnimalSniffer
 import org.gradle.api.file.RelativePath
-import org.gradle.jvm.tasks.Jar
+import org.gradle.api.tasks.bundling.Jar
 
 plugins {
     // Verify that patch code only uses APIs available on Android.
