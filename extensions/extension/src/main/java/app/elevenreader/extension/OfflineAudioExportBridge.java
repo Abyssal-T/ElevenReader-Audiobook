@@ -237,10 +237,10 @@ public final class OfflineAudioExportBridge {
                 }).show();
     }
 
-    /** Shows durable chapter checkpoints without starting or modifying an export. */
+    /** Hash verification is performed off the UI thread; large books may contain many gigabytes. */
     private static void showExportStatus(Activity activity) {
         Object readMeta = currentReadMeta;
-        if (readMeta == null) return;
+        if (readMeta == null || activity.isFinishing()) return;
         String readId = readIdOf(readMeta);
         String voiceId = voiceIdOf(readMeta);
         if (readId == null || voiceId == null) {
@@ -249,74 +249,101 @@ public final class OfflineAudioExportBridge {
                     .setPositiveButton("OK", null).show();
             return;
         }
-        File outputRoot = new File(activity.getFilesDir(), "elevenreader-exports");
-        File bookDirectory = new File(outputRoot, safeBookName(readId) + "-" + safeBookName(voiceId));
-        File manifestFile = new File(bookDirectory, "export-manifest.properties");
-        StringBuilder message = new StringBuilder();
-        int completed = 0;
-        int total = 0;
-        long verifiedBytes = 0L;
-        if (manifestFile.isFile()) {
-            Properties manifest = new Properties();
-            try (FileInputStream input = new FileInputStream(manifestFile)) {
-                manifest.load(input);
-                String savedReadId = manifest.getProperty("readId", "");
-                String savedVoiceId = manifest.getProperty("voiceId", "");
-                if (!readId.equals(savedReadId) || !voiceId.equals(savedVoiceId)) {
-                    throw new IOException("Checkpoint identity does not match this book and voice.");
-                }
-                int declaredCompleted = Integer.parseInt(manifest.getProperty("completedCount", "0"));
-                total = Integer.parseInt(manifest.getProperty("totalChapters", "0"));
-                if (total < 0 || total > MAX_CHAPTERS || declaredCompleted < 0 || declaredCompleted > total) {
-                    throw new IOException("Checkpoint chapter counts are invalid.");
-                }
-                File canonicalDirectory = bookDirectory.getCanonicalFile();
-                for (int i = 0; i < total; i++) {
-                    String entry = manifest.getProperty("completed." + i);
-                    if (entry == null) continue;
-                    String[] fields = entry.split("\\|", 6);
-                    if (fields.length != 6) continue;
-                    try {
-                        int chapterIndex = Integer.parseInt(fields[0]);
-                        long expectedBytes = Long.parseLong(fields[2]);
-                        String expectedHash = fields[4].toLowerCase(Locale.ROOT);
-                        if (chapterIndex != i || expectedBytes <= 0
-                                || !expectedHash.matches("[0-9a-f]{64}")) continue;
-                        File chapterFile = new File(bookDirectory, fields[1]);
-                        if (!chapterFile.getName().equals(fields[1])
-                                || !chapterFile.getCanonicalFile().toPath().startsWith(canonicalDirectory.toPath())
-                                || !chapterFile.isFile() || chapterFile.length() != expectedBytes
-                                || !expectedHash.equals(sha256(chapterFile))) continue;
-                        completed++;
-                        verifiedBytes += expectedBytes;
-                    } catch (Exception ignored) {
-                        // A damaged or missing chapter is not counted as completed.
+        ProgressDialog checking = new ProgressDialog(activity);
+        checking.setTitle("Checking export progress");
+        checking.setMessage("Verifying saved chapter files…");
+        checking.setIndeterminate(true);
+        checking.setCancelable(false);
+        checking.show();
+        Thread verifier = new Thread(() -> {
+            int completed = 0;
+            int total = 0;
+            int damaged = 0;
+            long verifiedBytes = 0L;
+            String warning = "";
+            try {
+                File outputRoot = new File(activity.getFilesDir(), "elevenreader-exports");
+                File bookDirectory = new File(outputRoot, safeBookName(readId) + "-" + safeBookName(voiceId));
+                File manifestFile = new File(bookDirectory, "export-manifest.properties");
+                if (manifestFile.isFile()) {
+                    Properties manifest = new Properties();
+                    try (FileInputStream input = new FileInputStream(manifestFile)) {
+                        manifest.load(input);
                     }
+                    if (!readId.equals(manifest.getProperty("readId", ""))
+                            || !voiceId.equals(manifest.getProperty("voiceId", ""))) {
+                        throw new IOException("Checkpoint identity does not match this book and voice.");
+                    }
+                    int declaredCompleted = Integer.parseInt(manifest.getProperty("completedCount", "0"));
+                    total = Integer.parseInt(manifest.getProperty("totalChapters", "0"));
+                    if (total < 0 || total > MAX_CHAPTERS || declaredCompleted < 0 || declaredCompleted > total) {
+                        throw new IOException("Checkpoint chapter counts are invalid.");
+                    }
+                    File canonicalDirectory = bookDirectory.getCanonicalFile();
+                    for (int i = 0; i < total; i++) {
+                        String entry = manifest.getProperty("completed." + i);
+                        if (entry == null) continue;
+                        String[] fields = entry.split("\\\\|", 6);
+                        if (fields.length != 6) { damaged++; continue; }
+                        try {
+                            int chapterIndex = Integer.parseInt(fields[0]);
+                            long expectedBytes = Long.parseLong(fields[2]);
+                            String expectedHash = fields[4].toLowerCase(Locale.ROOT);
+                            if (chapterIndex != i || expectedBytes <= 0
+                                    || !expectedHash.matches("[0-9a-f]{64}")) { damaged++; continue; }
+                            File chapterFile = new File(bookDirectory, fields[1]);
+                            if (!chapterFile.getName().equals(fields[1])
+                                    || !chapterFile.getCanonicalFile().toPath().startsWith(canonicalDirectory.toPath())
+                                    || !chapterFile.isFile() || chapterFile.length() != expectedBytes
+                                    || !expectedHash.equals(sha256(chapterFile))) { damaged++; continue; }
+                            completed++;
+                            verifiedBytes += expectedBytes;
+                        } catch (Exception ignored) {
+                            damaged++;
+                        }
+                    }
+                    damaged = Math.max(damaged, total - completed - Math.max(0, total - completed - damaged));
                 }
             } catch (Throwable failure) {
-                message.append("The saved checkpoint could not be read. A retry will validate it before reuse.\n\n");
+                warning = "The saved checkpoint could not be fully checked: "
+                        + (failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage());
                 completed = 0;
                 total = 0;
+                verifiedBytes = 0L;
             }
-        }
-        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        boolean paused = preferences.getBoolean(PREF_PAUSED, false);
-        boolean pending = preferences.getBoolean(PREF_PENDING, false);
-        if (total > 0) {
-            message.append("Verified chapters: ").append(completed).append(" / ").append(total)
-                    .append("\nCheckpoint audio: ").append(android.text.format.Formatter.formatFileSize(activity, verifiedBytes))
-                    .append("\nDamaged or missing checkpoints: ").append(Math.max(0, total - completed));
-        } else {
-            message.append("No chapter checkpoints have been saved for this book and voice yet.");
-        }
-        message.append("\n\nOffline download: ").append(isOfflineReady(readMeta) ? "Ready" : "Not ready");
-        message.append("\nExport request: ").append(paused ? "Paused — waiting for your retry"
-                : pending ? "Pending" : "None");
-        message.append("\n\nCompleted chapter files are rechecked with SHA-256 before they are reused.");
-        new AlertDialog.Builder(activity).setTitle("Export progress")
-                .setMessage(message.toString())
-                .setPositiveButton("Export / resume", (dialog, which) -> beginExport(activity))
-                .setNegativeButton("Close", null).show();
+            final int verified = completed;
+            final int chapters = total;
+            final int invalid = damaged;
+            final long bytes = verifiedBytes;
+            final String issue = warning;
+            activity.runOnUiThread(() -> {
+                if (checking.isShowing()) checking.dismiss();
+                if (activity.isFinishing()) return;
+                SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                boolean paused = preferences.getBoolean(PREF_PAUSED, false);
+                boolean pending = preferences.getBoolean(PREF_PENDING, false)
+                        && readId.equals(preferences.getString(PREF_READ_ID, ""));
+                StringBuilder message = new StringBuilder();
+                if (!issue.isEmpty()) message.append(issue).append("\\n\\n");
+                if (chapters > 0) {
+                    message.append("Verified chapters: ").append(verified).append(" / ").append(chapters)
+                            .append("\\nCheckpoint audio: ").append(android.text.format.Formatter.formatFileSize(activity, bytes))
+                            .append("\\nDamaged or missing checkpoints: ").append(Math.max(invalid, chapters - verified));
+                } else {
+                    message.append("No verified chapter checkpoints have been saved for this book and voice yet.");
+                }
+                message.append("\\n\\nOffline download: ").append(isOfflineReady(readMeta) ? "Ready" : "Not ready");
+                message.append("\\nExport request: ").append(paused ? "Paused — waiting for your retry"
+                        : pending ? "Pending" : "None");
+                message.append("\\n\\nCompleted chapter files are rechecked with SHA-256 before they are reused.");
+                new AlertDialog.Builder(activity).setTitle("Export progress")
+                        .setMessage(message.toString())
+                        .setPositiveButton("Export / resume", (dialog, which) -> beginExport(activity))
+                        .setNegativeButton("Close", null).show();
+            });
+        }, "ElevenReader-Export-Status");
+        verifier.setDaemon(true);
+        verifier.start();
     }
 
     private static void beginExport(Activity activity) {
