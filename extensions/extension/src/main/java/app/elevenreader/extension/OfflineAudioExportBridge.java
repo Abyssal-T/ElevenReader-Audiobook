@@ -2101,6 +2101,10 @@ public final class OfflineAudioExportBridge {
     private static Uri copyToDownloads(Context context, File source, AtomicBoolean cancelSignal,
                                         CopyProgressListener progressListener) throws IOException {
         if (Build.VERSION.SDK_INT < 29) return null;
+        if (source == null || !source.isFile() || source.length() <= 0L) {
+            throw new IOException("The assembled M4B is missing or empty.");
+        }
+        long expectedBytes = source.length();
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, source.getName());
         values.put(MediaStore.Downloads.MIME_TYPE, "audio/mp4");
@@ -2127,15 +2131,31 @@ public final class OfflineAudioExportBridge {
             if (failure instanceof IOException) throw (IOException) failure;
             throw new IOException("Could not copy the export to Downloads.", failure);
         }
-        ContentValues ready = new ContentValues();
-        ready.put(MediaStore.Downloads.IS_PENDING, 0);
-        context.getContentResolver().update(uri, ready, null, null);
-        return uri;
+        try {
+            long copiedBytes = -1L;
+            try (android.os.ParcelFileDescriptor descriptor =
+                         context.getContentResolver().openFileDescriptor(uri, "r")) {
+                if (descriptor != null) copiedBytes = descriptor.getStatSize();
+            }
+            if (copiedBytes >= 0L && copiedBytes != expectedBytes) {
+                throw new IOException("The Downloads copy is incomplete: expected "
+                        + expectedBytes + " bytes but found " + copiedBytes + ".");
+            }
+            ContentValues ready = new ContentValues();
+            ready.put(MediaStore.Downloads.IS_PENDING, 0);
+            int published = context.getContentResolver().update(uri, ready, null, null);
+            if (published <= 0) throw new IOException("Android could not publish the completed M4B in Downloads.");
+            return uri;
+        } catch (Throwable failure) {
+            context.getContentResolver().delete(uri, null, null);
+            if (failure instanceof IOException) throw (IOException) failure;
+            throw new IOException("Could not verify the M4B copy in Downloads.", failure);
+        }
     }
 
     private static List<ChunkFile> listChunks(File cache) throws IOException {
         File[] files = cache.listFiles();
-        if (files == null) throw new IOException("Could not list ElevenReader offline audio chunks.");
+        if (files == null) throw new IOException("Could not list playback audio chunk metadata.");
         List<ChunkFile> chunks = new ArrayList<>();
         for (File file : files) {
             String name = file.getName();
