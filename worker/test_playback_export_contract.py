@@ -101,6 +101,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         recovery = method_body(self.bridge, "private static Uri recoverPublishedOutput(")
         self.assertIn("earlier request", recovery)
         self.assertIn("clearInflightPublication(context, inflightId)", recovery)
+        self.assertIn("isMediaStorePublished(context, uri)", recovery)
 
     def test_m4b_and_download_publication_are_verified(self):
         copy = method_body(self.bridge, "private static Uri copyToDownloads(")

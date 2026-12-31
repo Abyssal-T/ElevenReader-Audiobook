@@ -26,6 +26,6 @@ Target: ElevenReader 1.7.42 (version code 1796682227), package `io.elevenlabs.re
 
 ## Remaining validation
 
-CI bundle build and automated tests passed on release v0.1.62. That proves compilation and automated regression coverage, not end-to-end behavior inside ElevenReader.
+CI bundle build and automated tests passed on release v0.1.63. That proves compilation and automated regression coverage, not end-to-end behavior inside ElevenReader.
 
 Physical validation is still required on the Samsung Galaxy S23 Ultra. Confirm that the 1.7.42 WSS hook fires for the cloned service; capture is silent and does not change visible playback; first, middle, and last chapter alignment is correct; process-death resume works; and the final M4B opens and plays. Do not describe those runtime checks as passed until performed.

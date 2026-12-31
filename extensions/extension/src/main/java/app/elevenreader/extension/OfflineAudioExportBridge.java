@@ -2207,7 +2207,7 @@ public final class OfflineAudioExportBridge {
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
-    private static Uri recoverPublishedOutput(Context context, String requestId) {
+    private static Uri recoverPublishedOutput(Context context, String requestId) throws IOException {
         SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String completedId = preferences.getString(PREF_LAST_COMPLETED_REQUEST_ID, null);
         String lastUri = preferences.getString(PREF_LAST_OUTPUT_URI, null);
@@ -2240,7 +2240,7 @@ public final class OfflineAudioExportBridge {
         ContentValues ready = new ContentValues();
         ready.put(MediaStore.Downloads.IS_PENDING, 0);
         int published = context.getContentResolver().update(uri, ready, null, null);
-        if (published <= 0) {
+        if (published <= 0 && !isMediaStorePublished(context, uri)) {
             context.getContentResolver().delete(uri, null, null);
             clearInflightPublication(context, inflightId);
             return null;
@@ -2254,8 +2254,17 @@ public final class OfflineAudioExportBridge {
                 .remove(PREF_INFLIGHT_OUTPUT_URI)
                 .remove(PREF_INFLIGHT_EXPECTED_BYTES)
                 .commit();
-        if (!saved) return null;
+        if (!saved) throw new IOException("Could not save the recovered M4B publication receipt.");
         return requestId.equals(inflightId) ? uri : null;
+    }
+
+    private static boolean isMediaStorePublished(Context context, Uri uri) {
+        try (android.database.Cursor cursor = context.getContentResolver().query(
+                uri, new String[]{MediaStore.Downloads.IS_PENDING}, null, null, null)) {
+            return cursor != null && cursor.moveToFirst() && cursor.getInt(0) == 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static boolean hasExpectedMediaStoreSize(Context context, Uri uri, long expectedBytes) {
