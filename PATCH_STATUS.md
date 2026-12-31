@@ -18,13 +18,20 @@ requires visual and navigation validation on the target device.
 ## Patch-owned audio cache and export foundation
 
 Added `PlaybackAudioChunkCache`, a durable, hash-verified chunk store, and
-`PlaybackStreamCaptureBridge`, a bounded background writer. Added
-`PlaybackCacheArchiveExporter`, which concatenates verified chunks into
-chapter MP3 entries and writes the schema-2 archive consumed by the existing
-Python M4B worker.
+`PlaybackStreamCaptureBridge`, a bounded background writer. The cache now
+records detected source format (MP3, ADTS AAC, M4A, Ogg, FLAC, WAV, WebM, or
+unknown) instead of assuming every captured payload is MP3. Added
+`PlaybackCacheArchiveExporter`, which preserves the detected chapter-file
+extension in the schema-2 archive consumed by the Python M4B worker.
 
-These are foundations only. The bridge is not called by ElevenReader, and
-the exporter does not invoke FFmpeg or create the final M4B.
+The Python M4B worker probes incoming audio and normalizes non-AAC sources to
+AAC for compatibility. Compatible AAC input is now stream-copied into M4B
+instead of being lossily re-encoded. A packet-hash regression test verifies
+the AAC bitstream survives muxing unchanged.
+
+These remain foundations only. The bridge is not yet called by a verified
+ElevenReader generation hook, and the exporter does not run FFmpeg on-device
+or create a final M4B inside the Android app.
 
 ## APK investigation — corrected findings
 
@@ -74,6 +81,16 @@ from the patch-owned cache, and no end-to-end playable M4B test. The latest
 worker regression job passed; the Morphe bundle build is still running.
 Target-device validation is not claimed.
 
-## Offline pipeline replacement investigation
+## Offline pipeline investigation
 
-A structural DEX map of the ElevenReader 1.7.42 offline flow is now documented in `OFFLINE_PIPELINE_MAP.md`. It maps the player action, `DownloadReadUseCaseImpl`, `OfflineReadsServiceImpl`, WorkManager worker, `OfflineReadsDownloader`, DAO state, streamed chapter response processing, and the client quota/paywall presentation layer. The map distinguishes removable client UI/policy from server-returned entitlement/quota errors. The client replacement and mode selector are not implemented yet; the endpoint schemas and critical worker bytecode branches still require instruction-level validation before replacing the native worker.
+The structural DEX map of ElevenReader 1.7.42 is documented in
+`OFFLINE_PIPELINE_MAP.md`. Additional APK inspection identified separate
+TTS-generated chapter downloads (`OfflineReadsDownloader`) and
+media-audiobook DRM/HLS downloads (`OfflineMediaDownloader` plus Axinom DRM).
+The preferred design is now to preserve ElevenReader's native WorkManager,
+private chapter database/status, progress UI, cancellation, and retry behavior,
+adding patch-owned audio capture/cache/M4B export alongside it.
+
+The exact generated-audio hook, endpoint response format, Android-side FFmpeg
+runtime, and end-to-end M4B job remain unimplemented and require further
+validation.
