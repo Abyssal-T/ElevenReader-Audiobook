@@ -246,6 +246,21 @@ public final class CrashLogProvider {
         });
     }
 
+    /** Persist the full exception chain for recoverable feature failures, not only process crashes. */
+    public static void recordException(String label, Throwable failure) {
+        if (!initialized) return;
+        StringBuilder detail = new StringBuilder();
+        detail.append(label == null ? "exception" : label).append('\n');
+        if (failure != null) {
+            java.io.StringWriter trace = new java.io.StringWriter();
+            failure.printStackTrace(new java.io.PrintWriter(trace));
+            detail.append(trace);
+        } else {
+            detail.append("(no exception supplied)");
+        }
+        append("=== RECOVERABLE EXCEPTION ===\n" + detail.toString());
+    }
+
     private static void append(String value) {
         synchronized (LOCK) {
             try {
