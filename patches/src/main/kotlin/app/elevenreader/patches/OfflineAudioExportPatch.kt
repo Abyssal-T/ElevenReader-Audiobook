@@ -9,10 +9,8 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceFile
 import app.morphe.patcher.patch.resourceXml
-import app.morphe.patcher.patch.document
 import app.morphe.patcher.patch.listApkEntries
 import app.morphe.patches.all.misc.extension.sharedExtensionPatch
-import org.w3c.dom.Element
 
 private const val EXPORT_BRIDGE =
     "Lapp/elevenreader/extension/OfflineAudioExportBridge;"
@@ -187,58 +185,6 @@ val offlineAudioExportPatch = patch(
             input.use { source ->
                 target.outputStream().use { destination -> source.copyTo(destination) }
             }
-        }
-
-        // The extension DEX is merged without its AAR manifest. Register the two
-        // WorkManager services explicitly so JobScheduler and foreground execution can run.
-        document("AndroidManifest.xml").use { manifest ->
-            val root = manifest.documentElement
-            val androidNs = "http://schemas.android.com/apk/res/android"
-            fun addPermission(name: String) {
-                val exists = (0 until root.childNodes.length).any { index ->
-                    val node = root.childNodes.item(index)
-                    node is Element && node.tagName == "uses-permission" &&
-                        node.getAttributeNS(androidNs, "name") == name
-                }
-                if (!exists) {
-                    root.appendChild(manifest.createElement("uses-permission").apply {
-                        setAttributeNS(androidNs, "android:name", name)
-                    })
-                }
-            }
-            addPermission("android.permission.FOREGROUND_SERVICE")
-            addPermission("android.permission.FOREGROUND_SERVICE_DATA_SYNC")
-
-            val applications = manifest.getElementsByTagName("application")
-            require(applications.length == 1) {
-                "Expected exactly one application element while installing WorkManager services."
-            }
-            val application = applications.item(0) as Element
-            fun addService(name: String, attributes: Map<String, String>) {
-                val exists = (0 until application.childNodes.length).any { index ->
-                    val node = application.childNodes.item(index)
-                    node is Element && node.tagName == "service" &&
-                        node.getAttributeNS(androidNs, "name") == name
-                }
-                if (!exists) {
-                    application.appendChild(manifest.createElement("service").apply {
-                        setAttributeNS(androidNs, "android:name", name)
-                        attributes.forEach { (key, value) ->
-                            setAttributeNS(androidNs, "android:$key", value)
-                        }
-                    })
-                }
-            }
-            addService("androidx.work.impl.background.systemjob.SystemJobService", mapOf(
-                "permission" to "android.permission.BIND_JOB_SERVICE",
-                "enabled" to "true",
-                "exported" to "true"
-            ))
-            addService("androidx.work.impl.foreground.SystemForegroundService", mapOf(
-                "enabled" to "true",
-                "exported" to "false",
-                "foregroundServiceType" to "dataSync"
-            ))
         }
 
         // Startup diagnostics only; original licensing and integrity checks remain unchanged.

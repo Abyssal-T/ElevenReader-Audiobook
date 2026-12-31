@@ -31,21 +31,20 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         cls.assembler = (extension / "M4bAssembler.java").read_text(encoding="utf-8")
 
     def test_work_manager_isolated_resource_context_and_manifest(self):
-        root = Path(__file__).resolve().parents[1]
-        extension = root / "extensions/extension/src/main/java/app/elevenreader/extension"
-        resource_context = (extension / "WorkManagerResourceContext.java").read_text(encoding="utf-8")
-        self.assertIn("extends ContextWrapper", resource_context)
-        self.assertIn("public Resources getResources()", resource_context)
-        self.assertIn("public Context getApplicationContext()", resource_context)
-        self.assertIn('return false;', resource_context)
-        self.assertIn('WorkManagerResourceContext(context.getApplicationContext())', self.bridge)
-        self.assertIn('new WorkManagerResourceContext(appContext)', self.bridge)
-        self.assertIn('WorkManager.initialize(workManagerContext', self.bridge)
-        self.assertIn('work_manager_test_configuration_forced_false', self.bridge)
-        self.assertIn('androidx.work.impl.background.systemjob.SystemJobService', self.patch)
-        self.assertIn('androidx.work.impl.foreground.SystemForegroundService', self.patch)
-        self.assertIn('android.permission.FOREGROUND_SERVICE_DATA_SYNC', self.patch)
-        self.assertIn('android.permission.BIND_JOB_SERVICE', self.patch)
+        self.assertIn("private static final class WorkManagerResourceContext extends ContextWrapper", self.bridge)
+        self.assertIn("id == androidx.work.R.bool.workmanager_test_configuration", self.bridge)
+        self.assertIn("return false;", self.bridge)
+        self.assertIn("WorkManager.initialize(workManagerContext", self.bridge)
+        self.assertIn("work_manager_test_configuration_forced_false", self.bridge)
+        self.assertNotIn('document("AndroidManifest.xml")', self.patch)
+        self.assertIn('resourceXml("AndroidManifest.xml")', self.patch)
+        self.assertIn("fun ensureReceiver(name: String, configure: app.morphe.patcher.xml.XmlElement.() -> Unit)", self.patch)
+        self.assertIn("androidx.work.impl.background.systemjob.SystemJobService", self.patch)
+        self.assertIn("androidx.work.impl.foreground.SystemForegroundService", self.patch)
+        self.assertIn("androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver", self.patch)
+        self.assertIn("androidx.work.impl.background.systemalarm.RescheduleReceiver", self.patch)
+        self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", self.patch)
+        self.assertIn("android.permission.BIND_JOB_SERVICE", self.patch)
 
     def test_active_export_never_uses_native_offline_pipeline(self):
         for signature in (
