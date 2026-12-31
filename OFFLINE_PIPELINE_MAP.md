@@ -1,4 +1,49 @@
-# ElevenReader 1.7.42 offline audio pipeline map
+# ElevenReader 1.7.42 pipeline map
+
+> **Important:** The native offline pipeline documented below is retained as a reverse-engineering reference only. The active audiobook exporter does not call it and does not use its monthly offline-conversion quota.
+
+## Active M4B exporter path
+
+```text
+Account/settings exporter row or player Download action
+  -> OfflineAudioExportBridge.beginExport
+       -> persist request JSON in app-private storage
+       -> enqueue unique WorkManager foreground job
+            -> PlaybackExportWorker
+                 -> clone ElevenReader ReadsStreamingService
+                 -> ReadsStreamingService.open(readId, characterOffset, voiceId)
+                      -> normal WSS playback generation
+                           -> WssStreamingSession EnrichedAudioChunk emission
+                                -> capture MP3 payload + alignment
+                                -> save chunk checkpoint
+                                -> once chapter end is covered:
+                                     -> split chapter at MP3 frame boundaries
+                                     -> save chapter MP3 + SHA-256 sidecar
+                                     -> update manifest
+                 -> M4bAssembler
+                      -> AAC-LC M4B + chapter navigation + metadata + cover
+                 -> MediaStore Downloads
+                      -> completion notification / open action
+```
+
+### Separation from the native offline pipeline
+
+- The isolated stream is captured before any player buffer; it is not connected to Media3 and does not make the visible reader play or navigate.
+- The exporter does not call `OfflineReadsService.downloadAllChapters`, native offline conversion, offline quota checks, or native download polling.
+- The Download/Retry action is redirected to the M4B worker; Cancel stops the worker and preserves chapter checkpoints.
+- Ordinary playback service access and server-side entitlements still apply. This is not a quota or DRM bypass.
+
+### Checkpoint and scale behavior
+
+- Chapter audio is saved incrementally as each chapter's final aligned character arrives.
+- Each completed chapter has an atomic sidecar with size, duration, chunk count, and SHA-256.
+- The worker verifies sidecars before reusing chapter files after restart.
+- Chunk files are pruned while keeping the one boundary chunk required for the next chapter.
+- Large chapter selections are streamed in contiguous ranges; the 10,000-chapter M4B assembler regression is covered in CI.
+
+---
+
+## Legacy native offline audio pipeline (reference only)
 
 Target APK: `io.elevenlabs.readerapp`, version 1.7.42 / versionCode 1796682227.
 Source examined: base APK DEX files from the matching APKM. This is a structural DEX map (class descriptors, method signatures, fields/strings and known call relationships), not a claim that every bytecode branch has been fully decompiled or dynamically verified.
