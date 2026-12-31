@@ -462,7 +462,11 @@ public final class OfflineAudioExportBridge {
                                         : "Collecting chapters: " + completed + " / " + total);
                             }
                         }), cancelRequested);
-                File m4b = new File(directory, chapterDirectory.getName() + ".m4b");
+                String bookTitle = (String) readMetaForExport.getClass().getMethod("getTitle").invoke(readMetaForExport);
+                String readId = readIdOf(readMetaForExport);
+                String outputBase = safeBookName(bookTitle);
+                if (readId != null && !readId.trim().isEmpty()) outputBase += "-" + safeBookName(readId);
+                File m4b = new File(directory, outputBase + ".m4b");
                 M4bAssembler.assemble(activity.getApplicationContext(), chapterDirectory, m4b,
                         new M4bAssembler.StageListener() {
                             @Override public void onStage(String stage) {
