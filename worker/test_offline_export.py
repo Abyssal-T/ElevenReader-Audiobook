@@ -283,6 +283,24 @@ class OfflineExportTests(unittest.TestCase):
                 for stream in probe_data.get("streams", [])
             ), msg=probe.stdout)
 
+            chapter_probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_chapters", "-show_entries",
+                 "format=duration", "-of", "json", str(output)],
+                check=True, capture_output=True, text=True,
+            )
+            chapter_data = json.loads(chapter_probe.stdout)
+            chapters = chapter_data.get("chapters", [])
+            self.assertEqual(len(chapters), 2)
+            self.assertEqual(chapters[0].get("tags", {}).get("title"), "Chapter 1")
+            self.assertEqual(chapters[1].get("tags", {}).get("title"), "Chapter 2")
+            self.assertGreater(chapters[0]["end_time"], chapters[0]["start_time"])
+            self.assertGreater(chapters[1]["end_time"], chapters[1]["start_time"])
+            self.assertGreaterEqual(chapters[1]["start_time"], chapters[0]["end_time"] - 0.1)
+            self.assertLessEqual(
+                chapters[-1]["end_time"],
+                float(chapter_data.get("format", {}).get("duration", 0)) + 0.5,
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
