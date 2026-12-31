@@ -79,8 +79,10 @@ public final class OfflineAudioExportBridge {
     /** Receives the real Activity from the target app's MainActivity lifecycle. */
     public static void setActivity(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
+        // onCreate entry can run before Activity.super.onCreate(). Only capture
+        // the instance here; setCurrentReadMeta() triggers deferred work once the
+        // Compose player content is available and the Activity is initialized.
         activityReference = new WeakReference<>(activity);
-        tryAutoExport(activity);
     }
 
     private static Activity getCurrentActivity() {

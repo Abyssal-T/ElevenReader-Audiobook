@@ -65,21 +65,17 @@ val offlineAudioExportPatch = patch(
 
         // Target-specific Activity handoff; deliberately avoids Utils.setContext().
         val activityMethod = ElevenReaderMainActivityOnCreateFingerprint.method
-        val activityInstructions = activityMethod.implementation!!.instructions
-        val returnIndices = activityInstructions.indices.filter {
-            activityInstructions[it].opcode.name == "RETURN_VOID"
+        require(activityMethod.implementation != null) {
+            "MainActivity.onCreate has no implementation; refusing unsafe Activity injection."
         }
-        require(returnIndices.isNotEmpty()) {
-            "MainActivity.onCreate has no RETURN_VOID instruction; refusing unsafe Activity injection."
-        }
-        returnIndices.asReversed().forEach { index ->
-            activityMethod.addInstructions(
-                index,
-                """
-                    invoke-static { p0 }, $EXPORT_BRIDGE->setActivity(Landroid/app/Activity;)V
-                """
-            )
-        }
+        // Capture the Activity reference at method entry. setActivity only stores a
+        // weak reference; UI/export work is deferred until DownloadTile supplies ReadMeta.
+        activityMethod.addInstructions(
+            0,
+            """
+                invoke-static { p0 }, $EXPORT_BRIDGE->setActivity(Landroid/app/Activity;)V
+            """
+        )
 
         // Confirm the expected Compose parameters before restoring the player hooks.
         val tileMethod = PlayerActionsDownloadTileFingerprint.method
