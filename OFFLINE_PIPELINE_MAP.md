@@ -7,11 +7,11 @@ This repository implements a patch-owned audiobook exporter for ElevenReader 1.7
 1. Capture book metadata, selected playback voice, chapter character offsets, and chapter selection.
 2. Persist a request file in app-private storage and enqueue one unique WorkManager job.
 3. Resolve ElevenReader's app-owned `ReadsStreamingService` through Hilt and clone it for an isolated export session.
-4. Open a normal playback stream at the requested character offset. The session has no Media3 player; soundscape output is disabled.
+4. Open a normal playback stream at the requested character offset in bounded 40,000-character windows. Each window is a separate silent session; the next begins at the actual aligned end of the previous window. The session has no Media3 player; soundscape output is disabled.
 5. Capture each emitted `EnrichedAudioChunk` audio payload and character alignment under a private session tag.
 6. Reconstruct chapter audio at MP3 frame boundaries, validate it, and checkpoint each completed chapter with size, duration, and SHA-256.
 7. Reuse verified chapter checkpoints after retry or process recreation; regenerate only the interrupted chapter.
-8. Assemble the selected chapters into M4B with chapter navigation, metadata, and cover art; publish to Android Downloads only after verifying the copied file.
+8. Assemble the selected chapters into M4B with chapter navigation, metadata, and cover art; publish to Android Downloads only after verifying the copied file. Persist an in-flight MediaStore receipt so a process restart can recover a completed copy without generating it again.
 9. Report progress and ETA, support cancellation and resume, and notify when the M4B is ready.
 
 ## Deliberately excluded

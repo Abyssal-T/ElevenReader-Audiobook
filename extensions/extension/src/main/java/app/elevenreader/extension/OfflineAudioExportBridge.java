@@ -2212,36 +2212,50 @@ public final class OfflineAudioExportBridge {
         String completedId = preferences.getString(PREF_LAST_COMPLETED_REQUEST_ID, null);
         String lastUri = preferences.getString(PREF_LAST_OUTPUT_URI, null);
         long lastBytes = preferences.getLong(PREF_LAST_OUTPUT_BYTES, -1L);
-        if (requestId.equals(completedId) && lastUri != null
-                && hasExpectedMediaStoreSize(context, Uri.parse(lastUri), lastBytes)) {
-            return Uri.parse(lastUri);
+        if (requestId.equals(completedId)) {
+            if (lastUri != null && hasExpectedMediaStoreSize(context, Uri.parse(lastUri), lastBytes)) {
+                return Uri.parse(lastUri);
+            }
+            preferences.edit().remove(PREF_LAST_COMPLETED_REQUEST_ID)
+                    .remove(PREF_LAST_OUTPUT_URI).remove(PREF_LAST_OUTPUT_BYTES).commit();
         }
-        if (!requestId.equals(preferences.getString(PREF_INFLIGHT_REQUEST_ID, null))) return null;
+
+        // Reconcile an earlier request before a newly selected book can overwrite
+        // its in-flight receipt. A complete row is published; a partial row is deleted.
+        String inflightId = preferences.getString(PREF_INFLIGHT_REQUEST_ID, null);
+        if (inflightId == null) return null;
         String pendingUri = preferences.getString(PREF_INFLIGHT_OUTPUT_URI, null);
         long expectedBytes = preferences.getLong(PREF_INFLIGHT_EXPECTED_BYTES, -1L);
         if (pendingUri == null || expectedBytes <= 0L) {
-            clearInflightPublication(context, requestId);
+            clearInflightPublication(context, inflightId);
             return null;
         }
+
         Uri uri = Uri.parse(pendingUri);
         if (!hasExpectedMediaStoreSize(context, uri, expectedBytes)) {
             context.getContentResolver().delete(uri, null, null);
-            clearInflightPublication(context, requestId);
+            clearInflightPublication(context, inflightId);
             return null;
         }
         ContentValues ready = new ContentValues();
         ready.put(MediaStore.Downloads.IS_PENDING, 0);
-        context.getContentResolver().update(uri, ready, null, null);
+        int published = context.getContentResolver().update(uri, ready, null, null);
+        if (published <= 0) {
+            context.getContentResolver().delete(uri, null, null);
+            clearInflightPublication(context, inflightId);
+            return null;
+        }
         boolean saved = preferences.edit()
                 .putString(PREF_LAST_OUTPUT_URI, uri.toString())
                 .putLong(PREF_LAST_OUTPUT_BYTES, expectedBytes)
-                .putString(PREF_LAST_COMPLETED_REQUEST_ID, requestId)
+                .putString(PREF_LAST_COMPLETED_REQUEST_ID, inflightId)
                 .putLong(PREF_LAST_OUTPUT_TIME, System.currentTimeMillis())
                 .remove(PREF_INFLIGHT_REQUEST_ID)
                 .remove(PREF_INFLIGHT_OUTPUT_URI)
                 .remove(PREF_INFLIGHT_EXPECTED_BYTES)
                 .commit();
-        return saved ? uri : null;
+        if (!saved) return null;
+        return requestId.equals(inflightId) ? uri : null;
     }
 
     private static boolean hasExpectedMediaStoreSize(Context context, Uri uri, long expectedBytes) {
