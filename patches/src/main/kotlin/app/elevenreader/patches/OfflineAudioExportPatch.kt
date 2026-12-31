@@ -259,9 +259,10 @@ val offlineAudioExportPatch = patch(
             """
         )
 
-        // Record the exact structural shape of the URI passed to ElevenReader's
-        // voice-ID helper. This probe omits URI paths and all query values so auth
-        // tokens and read identifiers cannot leak into diagnostics.
+        // Normalize malformed opaque http(s)/ws(s) endpoint URIs before
+        // ElevenReader calls getQueryParameter(). The helper returns the original
+        // URI unchanged unless it can safely reconstruct a hierarchical authority.
+        // Its diagnostics record structure only, never endpoint or query values.
         val streamingUriMethod = StreamingApiVoiceIdUriFingerprint.method
         val uriParameterIndex = streamingUriMethod.parameterTypes.indexOf("Landroid/net/Uri;")
         require(uriParameterIndex >= 0 && streamingUriMethod.returnType == "Landroid/net/Uri;") {
@@ -271,7 +272,8 @@ val offlineAudioExportPatch = patch(
         streamingUriMethod.addInstructions(
             0,
             """
-                invoke-static { p$uriRegister }, $CRASH_LOGGER->inspectStreamingUriArgument(Ljava/lang/Object;)V
+                invoke-static { p$uriRegister }, $CRASH_LOGGER->normalizeStreamingUriArgument(Ljava/lang/Object;)Landroid/net/Uri;
+                move-result-object p$uriRegister
             """
         )
 
