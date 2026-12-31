@@ -126,7 +126,10 @@ public final class PlaybackExportJobService extends JobService {
         } catch (Throwable failure) {
             String message = failure.getMessage() == null
                     ? failure.getClass().getSimpleName() : failure.getMessage();
-            if (active.cancelled.get() || "Export cancelled.".equals(message)) {
+            if (active.stopped.get()) {
+                // onStopJob already recorded whether Android will reschedule this job.
+                // Do not overwrite a system-retry state with a user-cancel state.
+            } else if (active.cancelled.get() || "Export cancelled.".equals(message)) {
                 terminalState = "PAUSED";
                 terminalStage = "Export paused; verified chapters are kept.";
                 preferences.edit().putBoolean(PREF_CANCEL_REQUESTED, true).commit();

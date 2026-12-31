@@ -46,6 +46,14 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", self.patch)
         self.assertIn("android.permission.BIND_JOB_SERVICE", self.patch)
 
+    def test_uidt_system_stop_does_not_become_user_cancel(self):
+        stopped = method_body(self.worker, "public boolean onStopJob(")
+        self.assertIn("boolean reschedule = !replacedByNewRequest && !appCancelled && !userStopped", stopped)
+        execute = method_body(self.worker, "private void execute(")
+        self.assertLess(execute.index("if (active.stopped.get())"),
+                        execute.index("else if (active.cancelled.get()"))
+        self.assertIn("Do not overwrite a system-retry state with a user-cancel state", execute)
+
     def test_android_14_plus_uses_user_initiated_transfer_jobs(self):
         self.assertIn("setUserInitiated(true)", self.bridge)
         self.assertIn("setPersisted(true)", self.bridge)
