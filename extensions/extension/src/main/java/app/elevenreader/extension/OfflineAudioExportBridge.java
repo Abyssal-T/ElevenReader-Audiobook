@@ -1214,7 +1214,7 @@ public final class OfflineAudioExportBridge {
         android.widget.TextView title = new android.widget.TextView(activity);
         title.setText(titleText);
         title.setTextSize(15f);
-        title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.MEDIUM);
+        title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.NORMAL);
         title.setTextColor(resolveThemeColor(activity, android.R.attr.textColorPrimary,
                 android.graphics.Color.WHITE));
         android.widget.TextView summary = new android.widget.TextView(activity);
