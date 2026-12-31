@@ -4,3 +4,7 @@
 # SharedExtensionPatch injects calls to Utils.setContext() into the target app.
 # Keep the shared runtime and its anchor in the shared extension DEX.
 -keep class app.morphe.extension.shared.** { *; }
+
+# Extension DEX is merged with an already-obfuscated target APK. Do not rename synthetic
+# lambda/helper classes to short names that can collide with target-app classes.
+-dontobfuscate
