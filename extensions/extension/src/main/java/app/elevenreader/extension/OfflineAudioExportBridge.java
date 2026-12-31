@@ -954,7 +954,7 @@ public final class OfflineAudioExportBridge {
             if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
             ChapterResult result = verifyExistingChapter(bookDirectory, manifest, row);
             if (result == null) {
-                result = exportChapter(bookDirectory, row, allChunks);
+                result = exportChapter(bookDirectory, row, allChunks, cancelSignal);
             }
             completed.put(row.index, result);
             writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
@@ -1107,7 +1107,8 @@ public final class OfflineAudioExportBridge {
     }
 
     private static ChapterResult exportChapter(
-            File destination, ChapterRow chapter, List<ChunkFile> allChunks
+            File destination, ChapterRow chapter, List<ChunkFile> allChunks,
+            AtomicBoolean cancelSignal
     ) throws IOException {
         String fileName = String.format(Locale.ROOT, "%04d-%s.mp3",
                 chapter.index + 1, safeBookName(chapter.title));
@@ -1128,6 +1129,7 @@ public final class OfflineAudioExportBridge {
         int written = 0;
         try (BufferedOutputStream output = new BufferedOutputStream(new FileOutputStream(temp), COPY_BUFFER)) {
             for (int chunkIndex = firstChunk; chunkIndex < allChunks.size(); chunkIndex++) {
+                if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
                 ChunkFile chunk = allChunks.get(chunkIndex);
                 if (chunk.position >= chapter.end) break;
                 JSONObject json = new JSONObject(readUtf8(chunk.file));
