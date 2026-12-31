@@ -535,8 +535,7 @@ public final class OfflineAudioExportBridge {
                             @Override public void onStage(String stage) {
                                 activity.runOnUiThread(() -> {
                                     if (progress.isShowing()) {
-                                        String remaining = eta.update(percentForEta(progress), 100, exportStarted);
-                                        progress.setMessage(stage + (remaining.isEmpty() ? "" : "\nETA: " + remaining));
+                                        progress.setMessage(stage);
                                     }
                                 });
                             }
@@ -831,7 +830,7 @@ public final class OfflineAudioExportBridge {
     public static File exportReadMeta(
             Context context, Object readMeta, File outputDirectory, ExportProgressListener progressListener
     ) throws IOException, JSONException {
-        return exportReadMeta(context, readMeta, outputDirectory, progressListener, null);
+        return exportReadMeta(context, readMeta, outputDirectory, progressListener, null, null);
     }
 
     private static File exportReadMeta(
@@ -904,7 +903,7 @@ public final class OfflineAudioExportBridge {
     ) throws IOException, JSONException {
         return exportOfflineBook(context, readId, voiceId, bookTitle, author, narrator,
                 language, genre, publicationDate, description, coverUrl, chapters,
-                outputDirectory, progressListener, null);
+                outputDirectory, progressListener, null, null);
     }
 
     private static File exportOfflineBook(
