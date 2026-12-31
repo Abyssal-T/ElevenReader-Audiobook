@@ -68,11 +68,21 @@ private object WssStreamingSessionChunkEmitFingerprint : Fingerprint(
 )
 
 private object StreamingApiVoiceIdUriFingerprint : Fingerprint(
-    custom = { method, classDef ->
-        classDef.type == "Lio/elevenlabs/data/services/StreamingApiChunkFlowFactory;" &&
-            method.name == "ensureVoiceIdQueryParam" &&
-            method.returnType == "Landroid/net/Uri;" &&
-            method.parameterTypes.contains("Landroid/net/Uri;")
+    // ElevenReader's R8 output can move/rename this helper between otherwise
+    // compatible 1.7.42 builds. Resolve it by its actual DEX behavior instead
+    // of pinning an implementation class and Kotlin method name.
+    custom = { method, _ ->
+        method.returnType == "Landroid/net/Uri;" &&
+            method.parameterTypes.contains("Landroid/net/Uri;") &&
+            method.implementation?.instructions?.any { instruction ->
+                instruction is com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction &&
+                    (instruction.reference as? com.android.tools.smali.dexlib2.iface.reference.MethodReference)?.let { reference ->
+                        reference.definingClass == "Landroid/net/Uri;" &&
+                            reference.name == "getQueryParameter" &&
+                            reference.parameterTypes == listOf("Ljava/lang/String;") &&
+                            reference.returnType == "Ljava/lang/String;"
+                    } == true
+            } == true
     },
 )
 
