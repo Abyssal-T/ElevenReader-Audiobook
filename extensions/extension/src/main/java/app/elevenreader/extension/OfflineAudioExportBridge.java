@@ -294,10 +294,11 @@ public final class OfflineAudioExportBridge {
             }
             List<?> chapters = (List<?>) value;
             List<String> labels = new ArrayList<>();
-            int[] nativeIndices = new int[chapters.size()];
+            long[] characterCounts = new long[chapters.size()];
             for (int i = 0; i < chapters.size(); i++) {
                 Object chapter = chapters.get(i);
-                nativeIndices[i] = ((Number) chapter.getClass().getMethod("getIndex").invoke(chapter)).intValue();
+                characterCounts[i] = Math.max(0L,
+                        ((Number) chapter.getClass().getMethod("getCharCount").invoke(chapter)).longValue());
                 Object title = chapter.getClass().getMethod("getChapterName").invoke(chapter);
                 labels.add(String.format(Locale.ROOT, "%04d  %s", i + 1,
                         title == null || title.toString().trim().isEmpty() ? "Chapter " + (i + 1) : title));
@@ -362,7 +363,7 @@ public final class OfflineAudioExportBridge {
                         }
                         ExportSelection choice = new ExportSelection(selected, chapters.size());
                         dialog.dismiss();
-                        showSelectionPreview(activity, labels, selected, choice);
+                        showSelectionPreview(activity, labels, characterCounts, selected, choice);
                     } catch (Throwable failure) {
                         new AlertDialog.Builder(activity).setTitle("Invalid chapter selection")
                                 .setMessage(failure.getMessage()).setPositiveButton("OK", null).show();
@@ -370,7 +371,7 @@ public final class OfflineAudioExportBridge {
                 });
                 dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
                     dialog.dismiss();
-                    showSelectionPreview(activity, labels, null, null);
+                    showSelectionPreview(activity, labels, characterCounts, null, null);
                 });
             });
             dialog.show();
@@ -381,7 +382,7 @@ public final class OfflineAudioExportBridge {
         }
     }
 
-    private static void showSelectionPreview(Activity activity, List<String> labels,
+    private static void showSelectionPreview(Activity activity, List<String> labels, long[] characterCounts,
                                              Set<Integer> selected, ExportSelection choice) {
         List<Integer> indices = new ArrayList<>();
         if (selected == null) {
@@ -390,17 +391,17 @@ public final class OfflineAudioExportBridge {
             indices.addAll(selected);
             Collections.sort(indices);
         }
-        long estimatedWords = 0L;
+        long selectedCharacters = 0L;
         StringBuilder summary = new StringBuilder();
         int shown = 0;
         for (Integer index : indices) {
             if (index < 0 || index >= labels.size()) continue;
             if (shown < 40) summary.append(labels.get(index)).append('\n');
             shown++;
-            estimatedWords += 1; // The chapter text is not included in ReadMeta; runtime estimate is explicitly conservative.
+            if (index < characterCounts.length) selectedCharacters += characterCounts[index];
         }
         if (shown > 40) summary.append("… and ").append(shown - 40).append(" more chapters\n");
-        long estimatedMinutes = Math.max(1L, shown * 8L); // Conservative planning estimate until real chapter durations are checkpointed.
+        long estimatedMinutes = Math.max(1L, Math.round((selectedCharacters / 5d) / 150d));
         long estimatedBytes = estimatedMinutes * 60L * 96000L / 8L;
         summary.append("\nIncluded chapters: ").append(shown).append(" / ").append(labels.size())
                 .append("\nPlanning estimate: about ").append(estimatedMinutes).append(" minutes of audio")
@@ -720,7 +721,10 @@ public final class OfflineAudioExportBridge {
                                                 + (remaining.isEmpty() ? "" : "\nETA: " + remaining));
                             }
                         }), cancelRequested, selection);
-                if (!awaitPreviewDecision(activity, chapterDirectory)) {
+                boolean automaticMode = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getBoolean(PREF_AUTO_EXPORT, true);
+                if ((!automaticMode || selection != null)
+                        && !awaitPreviewDecision(activity, chapterDirectory)) {
                     throw new IOException("Export cancelled after chapter preview.");
                 }
                 String bookTitle = (String) readMetaForExport.getClass().getMethod("getTitle").invoke(readMetaForExport);
@@ -1568,6 +1572,18 @@ public final class OfflineAudioExportBridge {
             }
         }
         return new String(bytes, "UTF-8");
+    }
+
+    private static String sha256(byte[] bytes) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(bytes);
+            StringBuilder result = new StringBuilder(64);
+            for (byte value : hash) result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+            return result.toString();
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is unavailable.", ex);
+        }
     }
 
     private static String sha256(File file) throws IOException {
