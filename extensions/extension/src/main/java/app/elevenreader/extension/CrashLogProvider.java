@@ -21,7 +21,7 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Launch diagnostics initialized directly from MainActivity.onCreate.
+ * Early startup diagnostics initialized from PairIP Application.attachBaseContext.
  * This deliberately does not rely on a ContentProvider manifest entry:
  * Morphe rootless patching retains the original app manifest.
  */
@@ -92,6 +92,15 @@ public final class CrashLogProvider {
                 initialized = false;
             }
         }
+    }
+
+    /** Records a startup checkpoint without changing the protected code path. */
+    public static void checkpoint(String stage) {
+        String message = "STARTUP_CHECKPOINT stage=" + stage
+                + " time=" + System.currentTimeMillis()
+                + " pid=" + Process.myPid();
+        Log.i(TAG, message);
+        append(message);
     }
 
     private static void installCrashHandler() {
