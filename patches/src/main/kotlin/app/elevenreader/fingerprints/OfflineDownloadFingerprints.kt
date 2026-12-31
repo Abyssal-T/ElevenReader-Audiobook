@@ -128,13 +128,13 @@ internal object TextStreamServiceStreamAttemptFingerprint : Fingerprint(
     parameters = listOf(
         "Lvy7;", "Ljava/lang/String;", "Ljava/util/List;", "Ljava/lang/String;",
         "Ljava/lang/String;", "Ljava/util/List;", "Ljava/lang/String;",
-        "Lio/elevenlabs/data/services/TextStreamServiceImpl$PageProgress;", "Ljz1;"
+        "Lio/elevenlabs/data/services/TextStreamServiceImpl\$PageProgress;", "Ljz1;"
     )
 )
 
 /** Audio event created by the normal WebSocket decoder after Base64 decoding. */
 internal object TextStreamEventAudioConstructorFingerprint : Fingerprint(
-    definingClass = "Lio/elevenlabs/domain/services/TextStreamEvent$Audio;",
+    definingClass = "Lio/elevenlabs/domain/services/TextStreamEvent\$Audio;",
     name = "<init>",
     returnType = "V",
     parameters = listOf("[B", "Ljava/lang/String;", "Z")
