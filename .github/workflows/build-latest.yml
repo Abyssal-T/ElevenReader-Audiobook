@@ -188,7 +188,7 @@ jobs:
             Download the `.mpp` file and import it with Morphe Manager.
             This is a patch bundle, not a prepatched APK. See the README for compatibility and testing notes.
           files: |
-            release-assets/patches-*.mpp
+            release-assets/patches/build/libs/patches-*.mpp
             release-assets/patches-list.json
             release-assets/patches-bundle.json
           make_latest: true
