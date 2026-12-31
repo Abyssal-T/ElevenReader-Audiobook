@@ -662,35 +662,16 @@ public final class OfflineAudioExportBridge {
         }
         new Thread(() -> {
             try {
-                if (Build.VERSION.SDK_INT >= 34) {
-                    int uidtJobId = preferences.getInt(PREF_UIDT_JOB_ID, -1);
-                    if (isUserInitiatedExportActive(activity.getApplicationContext(), preferences, uidtJobId)) {
-                        activity.runOnUiThread(() -> Toast.makeText(activity,
-                                "The audiobook export is already queued or running.", Toast.LENGTH_SHORT).show());
-                        return;
-                    }
-                    preferences.edit().putBoolean(PREF_PAUSED, false)
-                            .putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
-                            .putInt(PREF_UIDT_GENERATION,
-                                    preferences.getInt(PREF_UIDT_GENERATION, 0) + 1)
-                            .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).apply();
-                    enqueueExportWork(activity.getApplicationContext(), new File(requestPath), workName, true);
+                int uidtJobId = preferences.getInt(PREF_UIDT_JOB_ID, -1);
+                if (isUserInitiatedExportActive(activity.getApplicationContext(), preferences, uidtJobId)) {
                     activity.runOnUiThread(() -> Toast.makeText(activity,
-                            "Resuming from verified chapter checkpoints.", Toast.LENGTH_LONG).show());
+                            "The audiobook export is already queued or running.", Toast.LENGTH_SHORT).show());
                     return;
                 }
-                List<WorkInfo> infos = getWorkManager(activity.getApplicationContext())
-                        .getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS);
-                if (infos != null) {
-                    for (WorkInfo info : infos) {
-                        if (info.getState() == WorkInfo.State.RUNNING) {
-                            activity.runOnUiThread(() -> Toast.makeText(activity,
-                                    "The audiobook export is already running.", Toast.LENGTH_SHORT).show());
-                            return;
-                        }
-                    }
-                }
                 preferences.edit().putBoolean(PREF_PAUSED, false)
+                        .putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
+                        .putInt(PREF_UIDT_GENERATION,
+                                preferences.getInt(PREF_UIDT_GENERATION, 0) + 1)
                         .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).apply();
                 enqueueExportWork(activity.getApplicationContext(), new File(requestPath), workName, true);
                 activity.runOnUiThread(() -> Toast.makeText(activity,
@@ -979,7 +960,7 @@ public final class OfflineAudioExportBridge {
 
     /**
      * Reacquire the singleton playback service from ElevenReader's Hilt component.
-     * This lets a WorkManager retry resume after Android recreates the app process,
+     * This lets a JobScheduler retry resume after Android recreates the app process,
      * without requiring the user to reopen the reader or recreate its ViewModel.
      */
     public static boolean ensurePlaybackServiceAvailable(Context context) {
@@ -1027,11 +1008,7 @@ public final class OfflineAudioExportBridge {
         if (activity == null) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String workName = preferences.getString(PREF_WORK_NAME, null);
-        if (Build.VERSION.SDK_INT >= 34) {
-            cancelUserInitiatedExport(activity.getApplicationContext());
-        } else if (workName != null) {
-            getWorkManager(activity.getApplicationContext()).cancelUniqueWork(workName);
-        }
+        cancelUserInitiatedExport(activity.getApplicationContext());
         preferences.edit().putBoolean(PREF_PAUSED, true).apply();
         Toast.makeText(activity, "Export cancellation requested. Completed chapter checkpoints are kept.", Toast.LENGTH_LONG).show();
     }
@@ -1431,7 +1408,7 @@ public final class OfflineAudioExportBridge {
                 }
                 SharedPreferences savedPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
                 String savedWorkName = savedPreferences.getString(PREF_WORK_NAME, null);
-                if (savedWorkName != null && Build.VERSION.SDK_INT >= 34) {
+                if (savedWorkName != null) {
                     workerState = savedPreferences.getString(PREF_UIDT_STATE, "ENQUEUED");
                     workerStage = savedPreferences.getString(PREF_UIDT_STAGE, "");
                     workerError = savedPreferences.getString(PREF_UIDT_ERROR, "");
@@ -1445,18 +1422,6 @@ public final class OfflineAudioExportBridge {
                     else if ("RUNNING".equals(workerState) || "ENQUEUED".equals(workerState)) {
                         workerState = "INTERRUPTED";
                     }
-                } else if (savedWorkName != null) {
-                    try {
-                        List<WorkInfo> infos = getWorkManager(activity.getApplicationContext())
-                                .getWorkInfosForUniqueWork(savedWorkName).get(10, TimeUnit.SECONDS);
-                        if (infos != null && !infos.isEmpty()) {
-                            WorkInfo info = infos.get(0);
-                            workerState = info.getState().name();
-                            workerStage = info.getProgress().getString("stage");
-                            workerError = info.getOutputData().getString("error");
-                        }
-                    } catch (Throwable ignored) {}
-                }
                 if (bookDirectory != null) {
                     File manifestFile = new File(bookDirectory, "export-manifest.properties");
                     if (manifestFile.isFile()) {
@@ -1722,12 +1687,7 @@ public final class OfflineAudioExportBridge {
             SharedPreferences previousPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             String previousWorkName = previousPreferences.getString(PREF_WORK_NAME, null);
             if (previousWorkName != null && !previousWorkName.equals(workName)) {
-                if (Build.VERSION.SDK_INT >= 34) {
-                    cancelUserInitiatedExport(activity.getApplicationContext());
-                } else {
-                    try { getWorkManager(activity.getApplicationContext()).cancelUniqueWork(previousWorkName); }
-                    catch (Throwable ignored) {}
-                }
+                cancelUserInitiatedExport(activity.getApplicationContext());
             }
             persistPendingExport(activity, readId, voiceId);
             activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
