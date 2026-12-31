@@ -916,25 +916,37 @@ public final class OfflineAudioExportBridge {
         for (int i = 0; i < chapters.length(); i++) {
             JSONObject item = chapters.getJSONObject(i);
             int index = item.getInt("index");
-            String title = item.optString("title", "Chapter " + (index + 1));
+            String title = item.optString("title", "Chapter " + (i + 1));
             long start = item.getLong("startingCharOffset");
             long length = item.getLong("charCount");
             boolean ready = item.optBoolean("offlineReady", false);
             boolean drm = item.optBoolean("drmProtected", false);
-            if (index < 0 || index >= chapters.length() || !indices.add(index)) {
-                throw new IOException("Chapter indices must be unique and contiguous from zero.");
+            // ElevenReader model versions may expose either zero-based or one-based
+            // chapter ordinals. Normalize only a complete, contiguous sequence.
+            if (index < 0 || index > chapters.length() || !indices.add(index)) {
+                throw new IOException("Chapter indices must be unique and contiguous.");
             }
-            if (!ready) throw new IOException("Chapter " + (index + 1) + " is not READY in ElevenReader.");
-            if (drm) throw new IOException("DRM-protected chapter audio cannot be exported.");
+            if (!ready) throw new IOException("Chapter " + (i + 1) + " is not READY in ElevenReader.");
+            if (drm) throw new IOException("DRM-protected chapters cannot be exported.");
             if (start < 0 || length <= 0 || start > Long.MAX_VALUE - length) {
-                throw new IOException("Chapter " + (index + 1) + " has an invalid text range.");
+                throw new IOException("Chapter " + (i + 1) + " has an invalid text range.");
             }
             rows.add(new ChapterRow(index, title, start, start + length));
         }
         Collections.sort(rows, Comparator.comparingInt(row -> row.index));
+        int indexBase = rows.get(0).index;
+        if (indexBase != 0 && indexBase != 1) {
+            throw new IOException("Chapter numbering must begin at zero or one.");
+        }
         for (int i = 0; i < rows.size(); i++) {
-            if (rows.get(i).index != i) {
+            if (rows.get(i).index != i + indexBase) {
                 throw new IOException("Chapter list is not complete and contiguous.");
+            }
+        }
+        if (indexBase == 1) {
+            for (int i = 0; i < rows.size(); i++) {
+                ChapterRow row = rows.get(i);
+                rows.set(i, new ChapterRow(i, row.title, row.start, row.end));
             }
         }
 
