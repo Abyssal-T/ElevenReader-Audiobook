@@ -81,6 +81,7 @@ public final class PlaybackAudioChunkCache {
                 Properties saved = load(metadata);
                 String oldHash = saved.getProperty("sha256", "");
                 if (!digest.equals(oldHash) || target.length() != audio.length
+                        || parseLong(saved, "bytes") != audio.length || !sha256(target).equals(oldHash)
                         || parseLong(saved, "startCharacter") != startCharacter
                         || parseLong(saved, "endCharacter") != endCharacter
                         || Boolean.parseBoolean(saved.getProperty("finalChunk", "false")) != finalChunk) {
