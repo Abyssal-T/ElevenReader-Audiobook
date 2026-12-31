@@ -165,6 +165,7 @@ jobs:
               b"app/elevenreader/extension/PlaybackExportWorker": "legacy WorkManager fallback worker",
               b"app/elevenreader/extension/M4bAssembler": "M4B assembler",
               b"app/elevenreader/extension/OfflineAudioExportBridge": "playback export bridge",
+              b"inspectStreamingUriArgument": "credential-safe streaming URI diagnostic probe",
               b"androidx/work/WorkManager": "WorkManager runtime",
               b"com/arthenica/ffmpegkit/FFmpegKit": "FFmpegKit runtime",
           }
