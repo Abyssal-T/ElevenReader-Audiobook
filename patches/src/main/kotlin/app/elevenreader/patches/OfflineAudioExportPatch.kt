@@ -8,6 +8,7 @@ import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceFile
+import app.morphe.patcher.patch.resourceXml
 import app.morphe.patcher.patch.document
 import app.morphe.patcher.patch.listApkEntries
 import app.morphe.patches.all.misc.extension.sharedExtensionPatch
@@ -78,6 +79,77 @@ val offlineAudioExportPatch = patch(
     dependsOn(elevenReaderExtensionPatch)
 
     execute {
+        // The .mpe extension contributes WorkManager DEX, but its AAR manifest is not
+        // merged into the host APK. Add the runtime components WorkManager needs, using
+        // literal enabled values so the host resource table is not asked to resolve the
+        // WorkManager AAR's unmerged @bool resource IDs.
+        resourceXml("AndroidManifest.xml").use { manifest ->
+            val application = manifest.elements("application").firstOrNull()
+                ?: error("ElevenReader manifest has no application element.")
+            val permissions = listOf(
+                "android.permission.WAKE_LOCK",
+                "android.permission.ACCESS_NETWORK_STATE",
+                "android.permission.RECEIVE_BOOT_COMPLETED",
+                "android.permission.FOREGROUND_SERVICE",
+                "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
+            )
+            permissions.forEach { permission ->
+                if (manifest.elements("uses-permission").none {
+                        it.attribute("android:name") == permission
+                    }
+                ) {
+                    manifest.root.appendChild("uses-permission") {
+                        setAttribute("android:name", permission)
+                    }
+                }
+            }
+
+            fun ensureService(name: String, configure: app.morphe.patcher.xml.Element.() -> Unit) {
+                val service = application.elements("service").firstOrNull {
+                    it.attribute("android:name") == name
+                } ?: application.appendChild("service")
+                service.setAttribute("android:name", name)
+                service.configure()
+            }
+            fun ensureReceiver(name: String, configure: app.morphe.patcher.xml.Element.() -> Unit) {
+                val receiver = application.elements("receiver").firstOrNull {
+                    it.attribute("android:name") == name
+                } ?: application.appendChild("receiver")
+                receiver.setAttribute("android:name", name)
+                receiver.configure()
+            }
+
+            ensureService("androidx.work.impl.background.systemjob.SystemJobService") {
+                setAttribute("android:permission", "android.permission.BIND_JOB_SERVICE")
+                setAttribute("android:exported", "true")
+                setAttribute("android:enabled", "true")
+                setAttribute("android:directBootAware", "false")
+            }
+            ensureService("androidx.work.impl.foreground.SystemForegroundService") {
+                setAttribute("android:exported", "false")
+                setAttribute("android:enabled", "true")
+                setAttribute("android:directBootAware", "false")
+                setAttribute("android:foregroundServiceType", "dataSync")
+            }
+            ensureReceiver("androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver") {
+                setAttribute("android:enabled", "true")
+                setAttribute("android:exported", "false")
+                setAttribute("android:directBootAware", "false")
+            }
+            ensureReceiver("androidx.work.impl.background.systemalarm.RescheduleReceiver") {
+                setAttribute("android:enabled", "false")
+                setAttribute("android:exported", "false")
+                setAttribute("android:directBootAware", "false")
+                if (elements("intent-filter").isEmpty()) {
+                    appendChild("intent-filter") {
+                        appendChild("action") {
+                            setAttribute("android:name", "android.intent.action.BOOT_COMPLETED")
+                        }
+                    }
+                }
+            }
+        }
+
         // Morphe .mpe extensions merge DEX, not AAR JNI payloads. Copy the
         // FFmpegKit native libraries into the target APK before patch execution.
         val loader = NativeLibraryResourceAnchor::class.java.classLoader
