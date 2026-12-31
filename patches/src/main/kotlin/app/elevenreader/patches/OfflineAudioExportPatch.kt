@@ -138,7 +138,7 @@ val offlineAudioExportPatch = patch(
                 setAttribute("android:enabled", "false")
                 setAttribute("android:exported", "false")
                 setAttribute("android:directBootAware", "false")
-                if (elements("intent-filter").isEmpty()) {
+                if (elements("intent-filter").none()) {
                     appendChild("intent-filter") {
                         appendChild("action") {
                             setAttribute("android:name", "android.intent.action.BOOT_COMPLETED")
