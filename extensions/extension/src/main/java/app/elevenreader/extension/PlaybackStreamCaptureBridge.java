@@ -6,6 +6,8 @@ import android.util.Base64;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ExecutionException;
 
 /**
  * Non-blocking handoff from an accepted normal-generation audio event to the
@@ -38,6 +40,49 @@ public final class PlaybackStreamCaptureBridge {
         final byte[] ownedAudio = audio.clone();
         return submit(app, bookId, voiceId, chapterIndex, chunkIndex, ownedAudio,
                 startCharacter, endCharacter, finalChunk);
+    }
+
+    /**
+     * Durable handoff for a generation collector. Unlike enqueueBytes(), this
+     * method does not report success merely because a task entered the queue:
+     * it returns true only after the chunk and its metadata have been synced.
+     * Call only from the background generation collector, never the UI thread.
+     */
+    public static boolean enqueueBytesDurable(Context context, String bookId, String voiceId,
+                                              int chapterIndex, int chunkIndex, byte[] audio,
+                                              long startCharacter, long endCharacter,
+                                              boolean finalChunk) {
+        if (context == null || audio == null || audio.length == 0) return false;
+        final Context app = context.getApplicationContext() != null
+                ? context.getApplicationContext() : context;
+        final byte[] ownedAudio = audio.clone();
+        FutureTask<Boolean> write = new FutureTask<>(() -> {
+            try {
+                PlaybackAudioChunkCache.store(app, bookId, voiceId, chapterIndex,
+                        chunkIndex, ownedAudio, startCharacter, endCharacter, finalChunk);
+                CrashLogProvider.recordEvent("playback_chunk_durable book=" + bookId
+                        + " chapter=" + chapterIndex + " chunk=" + chunkIndex
+                        + " final=" + finalChunk + " bytes=" + ownedAudio.length);
+                return true;
+            } catch (Throwable failure) {
+                recordFailure(chapterIndex, chunkIndex, failure);
+                return false;
+            }
+        });
+        try {
+            WRITER.execute(write);
+            return write.get();
+        } catch (java.util.concurrent.RejectedExecutionException full) {
+            recordQueueFull(chapterIndex, chunkIndex);
+            return false;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            recordFailure(chapterIndex, chunkIndex, interrupted);
+            return false;
+        } catch (ExecutionException failure) {
+            recordFailure(chapterIndex, chunkIndex, failure.getCause());
+            return false;
+        }
     }
 
     /** Compatibility adapter for serialized EnrichedAudioChunk payloads. */

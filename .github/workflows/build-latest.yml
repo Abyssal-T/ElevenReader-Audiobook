@@ -40,6 +40,17 @@ jobs:
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
 
+      - name: Validate playback chunk durability and chapter completeness
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          mkdir -p "$tmp/classes"
+          javac -d "$tmp/classes" \
+            extensions/extension/src/main/java/app/elevenreader/extension/PlaybackChunkSequence.java \
+            worker/java/app/elevenreader/extension/PlaybackChunkSequenceSmokeTest.java
+          java -cp "$tmp/classes" app.elevenreader.extension.PlaybackChunkSequenceSmokeTest
+
       - name: Test the shipped MP3 frame index against CBR, VBR, MPEG-2, and MPEG-2.5 audio
         shell: bash
         run: |

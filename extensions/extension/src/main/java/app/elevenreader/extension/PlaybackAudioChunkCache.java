@@ -161,14 +161,20 @@ public final class PlaybackAudioChunkCache {
      */
     public static boolean isChapterComplete(StoredChunk[] chunks) {
         if (chunks == null || chunks.length == 0) return false;
-        long previousEnd = -1;
-        for (int i = 0; i < chunks.length; i++) {
-            if (chunks[i] == null || chunks[i].chunkIndex != i) return false;
-            if (chunks[i].startCharacter < previousEnd) return false;
-            if (i < chunks.length - 1 && chunks[i].finalChunk) return false;
-            previousEnd = chunks[i].endCharacter;
+        int count = chunks.length;
+        int[] indices = new int[count];
+        long[] starts = new long[count];
+        long[] ends = new long[count];
+        boolean[] finals = new boolean[count];
+        for (int i = 0; i < count; i++) {
+            StoredChunk chunk = chunks[i];
+            if (chunk == null) return false;
+            indices[i] = chunk.chunkIndex;
+            starts[i] = chunk.startCharacter;
+            ends[i] = chunk.endCharacter;
+            finals[i] = chunk.finalChunk;
         }
-        return chunks[chunks.length - 1].finalChunk;
+        return PlaybackChunkSequence.isComplete(indices, starts, ends, finals);
     }
 
     /**
