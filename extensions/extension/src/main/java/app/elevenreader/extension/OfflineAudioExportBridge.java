@@ -173,7 +173,7 @@ public final class OfflineAudioExportBridge {
                         .setPositiveButton("OK", null).show();
                 return;
             }
-            beginExport(activity);
+            beginExport(activity, null, false);
         }
     }
 
@@ -266,7 +266,7 @@ public final class OfflineAudioExportBridge {
                         "Cancel"
                 }, (dialog, which) -> {
                     if (which == 0) {
-                        beginExport(activity);
+                        beginExport(activity, null, true);
                     } else if (which == 1) {
                         showChapterSelection(activity);
                     } else if (which == 2) {
@@ -680,10 +680,14 @@ public final class OfflineAudioExportBridge {
     }
 
     private static void beginExport(Activity activity) {
-        beginExport(activity, null);
+        beginExport(activity, null, true);
     }
 
     private static void beginExport(Activity activity, ExportSelection selection) {
+        beginExport(activity, selection, true);
+    }
+
+    private static void beginExport(Activity activity, ExportSelection selection, boolean previewBeforeAssembly) {
         if (autoExportRunning || activity.isFinishing()) return;
         final Object readMetaForExport = currentReadMeta;
         if (readMetaForExport == null || !hasReadMetaShape(readMetaForExport)) {
@@ -733,10 +737,7 @@ public final class OfflineAudioExportBridge {
                                                 + (remaining.isEmpty() ? "" : "\nETA: " + remaining));
                             }
                         }), cancelRequested, selection);
-                boolean automaticMode = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .getBoolean(PREF_AUTO_EXPORT, true);
-                if ((!automaticMode || selection != null)
-                        && !awaitPreviewDecision(activity, chapterDirectory)) {
+                if (previewBeforeAssembly && !awaitPreviewDecision(activity, chapterDirectory)) {
                     throw new IOException("Export cancelled after chapter preview.");
                 }
                 String bookTitle = (String) readMetaForExport.getClass().getMethod("getTitle").invoke(readMetaForExport);
