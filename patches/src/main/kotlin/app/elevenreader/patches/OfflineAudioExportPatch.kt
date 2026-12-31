@@ -73,7 +73,7 @@ val offlineAudioExportPatch = patch(
         for (relativePath in nativeLibraries) {
             val parts = relativePath.split("/")
             require(parts.size == 2 && parts[0].matches(Regex("[A-Za-z0-9_-]+"))
-                && parts[1].matches(Regex("lib[A-Za-z0-9_]+\\.so"))) {
+                && parts[1].matches(Regex("lib[A-Za-z0-9_+]+\\.so"))) {
                 "Invalid FFmpegKit native-library resource path: $relativePath"
             }
             val targetPath = "lib/$relativePath"
