@@ -451,6 +451,62 @@ public final class CrashLogProvider {
     }
 
     /**
+     * Repairs the common malformed hierarchical form "https:host/path" before
+     * ElevenReader calls getQueryParameter(). Android parses that form as an
+     * opaque URI; adding the missing authority delimiter preserves its scheme,
+     * authority, path, query, and fragment without exposing any values in logs.
+     */
+    public static Uri normalizeStreamingUriArgument(Object value) {
+        if (!(value instanceof Uri)) {
+            append("streaming_uri_normalize skipped type="
+                    + (value == null ? "null" : value.getClass().getName()));
+            return null;
+        }
+        Uri original = (Uri) value;
+        if (original.isHierarchical()) {
+            inspectStreamingUriArgument(original);
+            return original;
+        }
+        String scheme = original.getScheme();
+        String encodedPart = original.getEncodedSchemeSpecificPart();
+        if (scheme == null || encodedPart == null || encodedPart.isEmpty()) {
+            inspectStreamingUriArgument(original);
+            return original;
+        }
+        String normalizedScheme = scheme.toLowerCase(Locale.ROOT);
+        if (!("http".equals(normalizedScheme) || "https".equals(normalizedScheme)
+                || "ws".equals(normalizedScheme) || "wss".equals(normalizedScheme))) {
+            inspectStreamingUriArgument(original);
+            return original;
+        }
+        // An opaque URI has no leading slash in its scheme-specific part. Treat
+        // the first segment as an authority only when it is a plausible host.
+        if (encodedPart.startsWith("/") || encodedPart.startsWith("//")
+                || encodedPart.matches(".*\\\\s+.*")) {
+            inspectStreamingUriArgument(original);
+            return original;
+        }
+        try {
+            Uri candidate = Uri.parse(normalizedScheme + "://" + encodedPart);
+            String authority = candidate.getAuthority();
+            if (!candidate.isHierarchical() || authority == null || authority.isEmpty()) {
+                inspectStreamingUriArgument(original);
+                return original;
+            }
+            append("streaming_uri_normalized scheme=" + normalizedScheme
+                    + " authority_present=true path_length="
+                    + (candidate.getEncodedPath() == null ? 0 : candidate.getEncodedPath().length())
+                    + " has_query=" + (candidate.getEncodedQuery() != null));
+            inspectStreamingUriArgument(candidate);
+            return candidate;
+        } catch (Throwable failure) {
+            append("streaming_uri_normalize_failed type=" + failure.getClass().getSimpleName());
+            inspectStreamingUriArgument(original);
+            return original;
+        }
+    }
+
+    /**
      * Runtime probe injected at ElevenReader's voice-ID URI helper. It deliberately
      * records only URI structure and query-key names; credentials and query values
      * are never written to the persistent log.
