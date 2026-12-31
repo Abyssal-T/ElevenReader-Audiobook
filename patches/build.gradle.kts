@@ -4,6 +4,7 @@ import com.android.tools.r8.D8Command
 import com.android.tools.r8.OutputMode
 import com.android.tools.r8.utils.ArchiveResourceProvider
 import ru.vyarus.gradle.plugin.animalsniffer.AnimalSniffer
+import org.gradle.api.file.RelativePath
 
 plugins {
     // Verify that patch code only uses APIs available on Android.
@@ -37,7 +38,7 @@ val extractFfmpegNativeLibraries = tasks.register<Copy>("extractFfmpegNativeLibr
             if (segments.size == 3 && segments[0] == "jni") {
                 relativePath = RelativePath(true, "native", segments[1], segments[2])
             } else {
-                exclude()
+                throw GradleException("Unexpected FFmpegKit AAR JNI entry: $path")
             }
         }
         includeEmptyDirs = false
@@ -62,7 +63,7 @@ dependencies {
     implementation(libs.morphe.patches.library)
     compileOnly(libs.gson)
     patchListGeneratorClasspath(libs.gson)
-    ffmpegNativeAar(libs.ffmpegkit.audio)
+    ffmpegNativeAar("dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9@aar")
     signature(libs.android.api.signature) { artifact { type = "signature" } }
 }
 
@@ -70,7 +71,11 @@ animalsniffer {
     sourceSets = emptyList()
 }
 
+sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("generated/resources/ffmpeg"))
+
 tasks {
+    named("processResources") { dependsOn(extractFfmpegNativeLibraries) }
+
     val patchesFile = jar.flatMap { it.archiveFile }
 
     register<JavaExec>("generatePatchesList") {
