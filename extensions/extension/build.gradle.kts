@@ -12,8 +12,8 @@ dependencies {
 
 android {
     namespace = "app.elevenreader.extension"
-    // The bundled FFmpegKit runtime requires API 24; the target device is API 37.
+    // Atomic java.nio.file APIs used by the exporter require API 26; FFmpegKit requires API 24.
     defaultConfig {
-        minSdk = 24
+        minSdk = 26
     }
 }
