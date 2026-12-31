@@ -1236,14 +1236,7 @@ public final class OfflineAudioExportBridge {
                 android.graphics.Color.LTGRAY));
         row.addView(chevron, new android.widget.LinearLayout.LayoutParams(
                 settingsDp(activity, 20), android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
-        row.setOnClickListener(v -> {
-            android.view.ViewParent parentView = row.getParent();
-            if (parentView instanceof android.view.View) {
-                android.view.View root = (android.view.View) parentView;
-                while (root.getParent() instanceof android.view.View) root = (android.view.View) root.getParent();
-            }
-            action.run();
-        });
+        row.setOnClickListener(v -> action.run());
         parent.addView(row);
     }
 
@@ -1689,64 +1682,81 @@ public final class OfflineAudioExportBridge {
                 final int entryId = 0x0e11d1a6;
                 if (root.findViewById(entryId) != null) return;
 
-                // Do not wrap, remove, or reparent the existing ComposeView. Detaching it
-                // while the account screen is composing disposes its composition and can
-                // crash the entire app. Add the native exporter entry as a sibling overlay.
+                // Keep the Compose hierarchy intact; render a restrained, theme-aware
+                // settings row as a sibling until a stable native Compose insertion point exists.
+                android.widget.LinearLayout container = new android.widget.LinearLayout(activity);
+                container.setId(entryId);
+                container.setOrientation(android.widget.LinearLayout.VERTICAL);
+                container.setBackgroundColor(resolveThemeColor(activity,
+                        android.R.attr.colorBackground, android.graphics.Color.BLACK));
+
+                android.view.View divider = new android.view.View(activity);
+                divider.setBackgroundColor(resolveThemeColor(activity, android.R.attr.listDivider,
+                        0x33000000));
+                container.addView(divider, new android.widget.LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, settingsDp(activity, 0.5f))));
+
                 android.widget.LinearLayout row = new android.widget.LinearLayout(activity);
-                row.setId(entryId);
                 row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
                 row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                int horizontal = (int) (20 * activity.getResources().getDisplayMetrics().density);
-                int vertical = (int) (14 * activity.getResources().getDisplayMetrics().density);
-                row.setPadding(horizontal, vertical, horizontal, vertical);
-                row.setMinimumHeight((int) (68 * activity.getResources().getDisplayMetrics().density));
+                row.setPadding(settingsDp(activity, 24), settingsDp(activity, 12),
+                        settingsDp(activity, 20), settingsDp(activity, 12));
+                row.setMinimumHeight(settingsDp(activity, 64));
                 row.setBackgroundResource(android.R.drawable.list_selector_background);
                 row.setClickable(true);
                 row.setFocusable(true);
-                row.setElevation(8 * activity.getResources().getDisplayMetrics().density);
 
                 android.widget.TextView icon = new android.widget.TextView(activity);
-                icon.setText("♫");
-                icon.setTextSize(22f);
+                icon.setText("⚙");
+                icon.setTextSize(19f);
                 icon.setGravity(android.view.Gravity.CENTER);
-                icon.setTextColor(resolveThemeColor(activity, android.R.attr.textColorPrimary, android.graphics.Color.WHITE));
+                icon.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary,
+                        android.graphics.Color.LTGRAY));
                 row.addView(icon, new android.widget.LinearLayout.LayoutParams(
-                        (int) (42 * activity.getResources().getDisplayMetrics().density),
-                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+                        settingsDp(activity, 34), android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
 
                 android.widget.LinearLayout labels = new android.widget.LinearLayout(activity);
                 labels.setOrientation(android.widget.LinearLayout.VERTICAL);
+                labels.setPadding(settingsDp(activity, 12), 0, settingsDp(activity, 8), 0);
                 android.widget.TextView title = new android.widget.TextView(activity);
-                title.setText("Audiobook exporter");
-                title.setTextSize(16f);
-                title.setTextColor(resolveThemeColor(activity, android.R.attr.textColorPrimary, android.graphics.Color.WHITE));
+                title.setText("Patch tools");
+                title.setTextSize(15f);
+                title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.NORMAL);
+                title.setTextColor(resolveThemeColor(activity, android.R.attr.textColorPrimary,
+                        android.graphics.Color.WHITE));
                 android.widget.TextView subtitle = new android.widget.TextView(activity);
-                subtitle.setText("Silent normal-playback M4B export · no offline conversion quota");
+                subtitle.setText("Audiobook export and diagnostics");
                 subtitle.setTextSize(12f);
-                subtitle.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary, android.graphics.Color.LTGRAY));
+                subtitle.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary,
+                        android.graphics.Color.LTGRAY));
                 labels.addView(title);
                 labels.addView(subtitle);
                 row.addView(labels, new android.widget.LinearLayout.LayoutParams(
                         0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
                 android.widget.TextView chevron = new android.widget.TextView(activity);
                 chevron.setText("›");
-                chevron.setTextSize(26f);
-                chevron.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary, android.graphics.Color.LTGRAY));
-                row.addView(chevron);
+                chevron.setTextSize(24f);
+                chevron.setGravity(android.view.Gravity.CENTER);
+                chevron.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary,
+                        android.graphics.Color.LTGRAY));
+                row.addView(chevron, new android.widget.LinearLayout.LayoutParams(
+                        settingsDp(activity, 20), android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
                 row.setOnClickListener(v -> showExportChoices(activity));
+                container.addView(row);
 
                 android.widget.FrameLayout.LayoutParams params =
                         new android.widget.FrameLayout.LayoutParams(
                                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                                 android.view.Gravity.BOTTOM);
-                root.addView(row, params);
-                CrashLogProvider.recordEvent("settings_export_row_attached_as_overlay");
+                root.addView(container, params);
+                CrashLogProvider.recordEvent("settings_patch_tools_row_attached");
             } catch (Throwable failure) {
-                CrashLogProvider.recordException("settings_export_row_attach_failed", failure);
-                CrashLogProvider.recordEvent("settings_export_row_failed="
+                CrashLogProvider.recordException("settings_patch_tools_row_attach_failed", failure);
+                CrashLogProvider.recordEvent("settings_patch_tools_row_failed="
                         + failure.getClass().getName());
-                Log.e("ElevenReaderExport", "Settings export row attachment failed", failure);
+                Log.e("ElevenReaderExport", "Settings patch tools row attachment failed", failure);
             }
         });
     }
