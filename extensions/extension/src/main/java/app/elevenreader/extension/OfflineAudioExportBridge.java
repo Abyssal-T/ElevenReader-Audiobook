@@ -2657,8 +2657,12 @@ public final class OfflineAudioExportBridge {
 
                 int fromChar = (int) (overlapStart - chunk.position);
                 int toChar = (int) (overlapEnd - chunk.position);
-                chapterDurationMs = Math.addExact(chapterDurationMs,
-                        alignedDurationMs(durations, fromChar, toChar));
+                long fromTimeMs = alignedBoundaryMs(alignment, durations, fromChar);
+                long toTimeMs = alignedBoundaryMs(alignment, durations, toChar);
+                if (toTimeMs <= fromTimeMs) {
+                    throw new IOException("Character start times are not increasing in " + chunk.file.getName());
+                }
+                chapterDurationMs = Math.addExact(chapterDurationMs, toTimeMs - fromTimeMs);
                 String payload = json.optString("audio", "");
                 if (payload.trim().isEmpty()) {
                     throw new IOException("Audio payload is missing in " + chunk.file.getName());
@@ -2674,12 +2678,8 @@ public final class OfflineAudioExportBridge {
                 }
 
                 Mp3FrameIndex frameIndex = Mp3FrameIndex.parse(audio);
-                long fromTimeMs = fromChar == 0 ? 0L : alignedDurationMs(durations, 0, fromChar);
-                long toTimeMs = toChar >= chars.length()
-                        ? Long.MAX_VALUE
-                        : (toChar == 0 ? 0L : alignedDurationMs(durations, 0, toChar));
                 int fromByte = frameIndex.byteOffsetAtMillis(fromTimeMs);
-                int toByte = toTimeMs == Long.MAX_VALUE
+                int toByte = toChar >= chars.length()
                         ? frameIndex.dataEnd()
                         : frameIndex.byteOffsetAtMillis(toTimeMs);
                 if (fromByte < 0 || toByte > audio.length || toByte <= fromByte) {
@@ -2729,9 +2729,42 @@ public final class OfflineAudioExportBridge {
         return null;
     }
 
+    /**
+     * Prefer the stream's explicit per-character start timestamps when available.
+     * Summed durations remain the compatibility fallback for older ElevenReader
+     * alignment payloads that do not expose start times.
+     */
+    private static long alignedBoundaryMs(JSONObject alignment, JSONArray durations, int charIndex)
+            throws IOException {
+        if (charIndex < 0 || charIndex > durations.length()) {
+            throw new IOException("Character boundary index is outside the alignment.");
+        }
+        JSONArray starts = findAlignmentArray(alignment, "charStartTimesMs");
+        if (starts != null && starts.length() == durations.length() && starts.length() > 0) {
+            try {
+                long previous = -1L;
+                for (int i = 0; i < starts.length(); i++) {
+                    long start = starts.getLong(i);
+                    long duration = durations.getLong(i);
+                    if (start < 0L || duration < 0L || (i > 0 && start < previous)) {
+                        throw new JSONException("Non-monotonic character start times.");
+                    }
+                    previous = start;
+                }
+                if (charIndex < starts.length()) return starts.getLong(charIndex);
+                return Math.addExact(starts.getLong(starts.length() - 1),
+                        durations.getLong(durations.length() - 1));
+            } catch (JSONException | ArithmeticException invalidOptionalStarts) {
+                // Older or partially populated start-time metadata must not prevent
+                // export; use the validated duration sequence instead.
+            }
+        }
+        return alignedDurationMs(durations, 0, charIndex);
+    }
+
     private static long alignedDurationMs(JSONArray durations, int fromChar, int toChar)
             throws IOException {
-        if (fromChar < 0 || toChar <= fromChar || toChar > durations.length()) {
+        if (fromChar < 0 || toChar < fromChar || toChar > durations.length()) {
             throw new IOException("Character duration range is invalid.");
         }
         long total = 0;
