@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.app.AlertDialog;
 import android.app.ProgressDialog;
 import android.content.ContentValues;
+import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.content.Intent;
 import android.net.Uri;
@@ -42,8 +43,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 import java.lang.reflect.Method;
 import java.lang.ref.WeakReference;
 
@@ -445,6 +444,9 @@ public final class OfflineAudioExportBridge {
         progress.setProgress(0);
         progress.setIndeterminate(false);
         progress.setCancelable(false);
+        AtomicBoolean cancelRequested = new AtomicBoolean(false);
+        progress.setButton(DialogInterface.BUTTON_NEGATIVE, "Cancel",
+                (dialog, which) -> cancelRequested.set(true));
         progress.show();
         Thread worker = new Thread(() -> {
             try {
@@ -458,16 +460,28 @@ public final class OfflineAudioExportBridge {
                                         ? "Preparing on-device M4B assembly…"
                                         : "Collecting chapters: " + completed + " / " + total);
                             }
-                        }));
+                        }), cancelRequested);
                 File m4b = new File(directory, chapterDirectory.getName() + ".m4b");
                 M4bAssembler.assemble(activity.getApplicationContext(), chapterDirectory, m4b,
-                        stage -> activity.runOnUiThread(() -> {
-                            if (progress.isShowing()) progress.setMessage(stage);
-                        }));
+                        new M4bAssembler.StageListener() {
+                            @Override public void onStage(String stage) {
+                                activity.runOnUiThread(() -> {
+                                    if (progress.isShowing()) progress.setMessage(stage);
+                                });
+                            }
+                            @Override public void onProgress(int percent) {
+                                activity.runOnUiThread(() -> {
+                                    if (progress.isShowing()) {
+                                        progress.setMax(100);
+                                        progress.setProgress(percent);
+                                    }
+                                });
+                            }
+                        }, cancelRequested::get);
                 activity.runOnUiThread(() -> {
                     if (progress.isShowing()) progress.setMessage("Saving verified M4B to Downloads…");
                 });
-                Uri downloadsUri = copyToDownloads(activity, m4b);
+                Uri downloadsUri = copyToDownloads(activity, m4b, cancelRequested);
                 if (downloadsUri != null) cleanupPrivateWorkspace(chapterDirectory, m4b);
                 activity.runOnUiThread(() -> {
                     autoExportRunning = false;
@@ -740,6 +754,13 @@ public final class OfflineAudioExportBridge {
     public static File exportReadMeta(
             Context context, Object readMeta, File outputDirectory, ExportProgressListener progressListener
     ) throws IOException, JSONException {
+        return exportReadMeta(context, readMeta, outputDirectory, progressListener, null);
+    }
+
+    private static File exportReadMeta(
+            Context context, Object readMeta, File outputDirectory,
+            ExportProgressListener progressListener, AtomicBoolean cancelSignal
+    ) throws IOException, JSONException {
         if (readMeta == null) throw new IllegalArgumentException("Current book metadata is unavailable.");
         try {
             String readId = (String) readMeta.getClass().getMethod("getReadId").invoke(readMeta);
@@ -867,6 +888,7 @@ public final class OfflineAudioExportBridge {
         java.util.TreeMap<Integer, ChapterResult> completed = new java.util.TreeMap<>();
 
         for (ChapterRow row : rows) {
+            if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
             ChapterResult result = verifyExistingChapter(bookDirectory, manifest, row);
             if (result == null) {
                 result = exportChapter(bookDirectory, row, allChunks);
@@ -880,6 +902,7 @@ public final class OfflineAudioExportBridge {
             }
         }
 
+        if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
         if (completed.size() != rows.size()) {
             throw new IOException("Not every chapter has a verified checkpoint.");
         }
@@ -972,7 +995,7 @@ public final class OfflineAudioExportBridge {
         moveReplacing(temp, file);
     }
 
-    private static Uri copyToDownloads(Context context, File source) throws IOException {
+    private static Uri copyToDownloads(Context context, File source, AtomicBoolean cancelSignal) throws IOException {
         if (Build.VERSION.SDK_INT < 29) return null;
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, source.getName());
@@ -986,7 +1009,10 @@ public final class OfflineAudioExportBridge {
             if (output == null) throw new IOException("Could not open the Downloads export.");
             byte[] buffer = new byte[COPY_BUFFER];
             int count;
-            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            while ((count = input.read(buffer)) != -1) {
+                if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
+                output.write(buffer, 0, count);
+            }
             output.flush();
         } catch (Throwable failure) {
             context.getContentResolver().delete(uri, null, null);
@@ -1202,17 +1228,6 @@ public final class OfflineAudioExportBridge {
             }
         }
         return new String(bytes, "UTF-8");
-    }
-
-    private static void addToZip(ZipOutputStream zip, File source, String name) throws IOException {
-        ZipEntry entry = new ZipEntry(name);
-        zip.putNextEntry(entry);
-        try (FileInputStream input = new FileInputStream(source)) {
-            byte[] buffer = new byte[COPY_BUFFER];
-            int count;
-            while ((count = input.read(buffer)) != -1) zip.write(buffer, 0, count);
-        }
-        zip.closeEntry();
     }
 
     private static String sha256(File file) throws IOException {
