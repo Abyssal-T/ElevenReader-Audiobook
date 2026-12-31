@@ -26,12 +26,14 @@ The patch uses ElevenReader's own generated TTS chapter audio. It does not bundl
 ## Chapter reconstruction and recovery
 
 - Uses ElevenReader's character-alignment arrays to select the relevant audio chunk ranges for each chapter.
+- MP3 boundaries are found by parsing actual MPEG frame headers and durations (including VBR bitrate changes, MPEG versions, sample rates, padding, and Xing/Info/VBRI metadata frames); no fixed 417-byte frame assumption remains.
+- Native chapter ordinals are normalized from either a complete zero-based or one-based sequence before checkpointing.
 - Chapter durations are calculated from the aligned character durations and persisted in the manifest; the assembler does not assume a fixed MP3 frame duration.
 - Completed chapter files are verified by size and SHA-256 before reuse.
 - Manifest schema 3 records chapter duration as well as identity, filename, bytes, chunk count, hash, and encoded title.
 - Older schema-2 checkpoints are not trusted for duration; affected chapters are regenerated from the existing native audio cache.
 - M4B assembly reads chapter files directly from the checkpoint directory. It does not create and re-extract a full-book ZIP copy.
-- Cancellation is checked between chapters, during FFmpeg execution, and while copying the final M4B to Downloads. Cancelling removes partial output but preserves completed chapter checkpoints.
+- Cancellation is checked between chapters and chunks, during FFmpeg execution, and while copying the final M4B to Downloads. Cancelling removes partial output but preserves completed chapter checkpoints.
 - FFmpeg statistics update the progress dialog. The user can retry from the Downloaded action.
 
 ## On-device M4B runtime
@@ -59,13 +61,13 @@ The Python/FFmpeg worker remains useful for CI regression tests and manual recov
 
 ## CI validation
 
-Latest published bundle: v0.1.41.
+Latest published bundle: v0.1.42.
 
 Latest completed CI run:
 - Worker and large-book regression tests: passed.
 - Morphe bundle build and Android API checks: passed.
 - Release publication: passed.
-- The published MPP v0.1.41 is approximately 22.2 MB, including the FFmpegKit native runtime payload.
+- The published MPP v0.1.42 is approximately 22.2 MB, including the FFmpegKit native runtime payload.
 
 These checks prove that the source compiles, the patch bundle is built, the native payload is packaged, and the separate worker tests pass. They do not prove that FFmpeg loads successfully inside ElevenReader on a physical device.
 
