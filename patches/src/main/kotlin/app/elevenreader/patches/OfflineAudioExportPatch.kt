@@ -48,8 +48,7 @@ val offlineAudioExportPatch = patch(
             0,
             """
                 invoke-static { p1 }, $CRASH_LOGGER->initialize(Landroid/content/Context;)V
-                const-string v0, "before_pairip_license"
-                invoke-static { v0 }, $CRASH_LOGGER->checkpoint(Ljava/lang/String;)V
+                invoke-static { p1 }, $CRASH_LOGGER->beforePairIpLicense(Landroid/content/Context;)V
             """
         )
 
@@ -59,8 +58,7 @@ val offlineAudioExportPatch = patch(
         ElevenReaderApplicationAttachBaseContextFingerprint.method.addInstructions(
             2,
             """
-                const-string v0, "after_pairip_license"
-                invoke-static { v0 }, $CRASH_LOGGER->checkpoint(Ljava/lang/String;)V
+                invoke-static { p1 }, $CRASH_LOGGER->afterPairIpLicense(Landroid/content/Context;)V
             """
         )
 
