@@ -15,9 +15,13 @@ public final class Mp3FrameIndexSmokeTest {
             byte[] bytes = Files.readAllBytes(path);
             Mp3FrameIndex index = Mp3FrameIndex.parse(bytes);
             double actualSeconds = index.durationMicros() / 1_000_000d;
-            if (Math.abs(actualSeconds - expectedSeconds) > 0.02d) {
-                throw new AssertionError(path + ": parsed duration " + actualSeconds
-                        + "s differs from ffprobe " + expectedSeconds + "s");
+            // FFprobe may report a gapless-trimmed duration while this index measures
+            // complete encoded frames. Allow encoder delay/padding (a few MP3 frames),
+            // but still reject frame-table or sample-rate errors.
+            if (actualSeconds < 4.8d || actualSeconds > 5.2d
+                    || Math.abs(actualSeconds - expectedSeconds) > 0.15d) {
+                throw new AssertionError(path + ": parsed frame duration " + actualSeconds
+                        + "s differs materially from ffprobe " + expectedSeconds + "s");
             }
             int start = index.byteOffsetAtMillis(0L);
             int oneSecond = index.byteOffsetAtMillis(1000L);
