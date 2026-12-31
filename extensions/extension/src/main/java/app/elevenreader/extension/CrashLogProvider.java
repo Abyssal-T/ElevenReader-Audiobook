@@ -6,7 +6,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.Process;
-import android.provider.MediaStore;
 import android.util.Log;
 
 import java.io.BufferedReader;
@@ -51,11 +50,11 @@ public final class CrashLogProvider {
                 if (Build.VERSION.SDK_INT >= 29 && resolver != null) {
                     try {
                         ContentValues values = new ContentValues();
-                        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-                        values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
-                        values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/log/");
-                        values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                        logUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                        values.put("display_name", name);
+                        values.put("mime_type", "text/plain");
+                        values.put("relative_path", Environment.DIRECTORY_DOWNLOADS + "/log/");
+                        values.put("is_pending", 0);
+                        logUri = resolver.insert(Uri.parse("content://media/external/downloads"), values);
                     } catch (Throwable mediaFailure) {
                         Log.e(TAG, "MediaStore log creation failed; using app storage", mediaFailure);
                     }
@@ -84,7 +83,7 @@ public final class CrashLogProvider {
                 append("log_path=" + (logUri != null
                         ? "Download/log/" + name : logFile.getAbsolutePath()));
                 installCrashHandler();
-                dumpLogcat("startup");
+                append("startup_logcat_capture=deferred_until_uncaught_exception");
                 Log.i(TAG, "Diagnostic logger initialized: " + (logUri != null ? logUri : logFile));
             } catch (Throwable failure) {
                 Log.e(TAG, "Diagnostic logger initialization failed", failure);
@@ -112,20 +111,22 @@ public final class CrashLogProvider {
 
     private static void installCrashHandler() {
         previousHandler = Thread.getDefaultUncaughtExceptionHandler();
-        Thread.setDefaultUncaughtExceptionHandler((thread, failure) -> {
-            try {
-                append("=== UNCAUGHT EXCEPTION ===");
-                append("thread=" + thread.getName());
-                StringWriter trace = new StringWriter();
-                failure.printStackTrace(new PrintWriter(trace));
-                append(trace.toString());
-                dumpLogcatNow("uncaught-exception");
-            } catch (Throwable loggingFailure) {
-                Log.e(TAG, "Crash diagnostic capture failed", loggingFailure);
-            } finally {
-                Thread.UncaughtExceptionHandler previous = previousHandler;
-                if (previous != null) previous.uncaughtException(thread, failure);
-                else Process.killProcess(Process.myPid());
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override public void uncaughtException(Thread thread, Throwable failure) {
+                try {
+                    append("=== UNCAUGHT EXCEPTION ===");
+                    append("thread=" + thread.getName());
+                    StringWriter trace = new StringWriter();
+                    failure.printStackTrace(new PrintWriter(trace));
+                    append(trace.toString());
+                    dumpLogcatNow("uncaught-exception");
+                } catch (Throwable loggingFailure) {
+                    Log.e(TAG, "Crash diagnostic capture failed", loggingFailure);
+                } finally {
+                    Thread.UncaughtExceptionHandler previous = previousHandler;
+                    if (previous != null) previous.uncaughtException(thread, failure);
+                    else Process.killProcess(Process.myPid());
+                }
             }
         });
     }
@@ -153,19 +154,14 @@ public final class CrashLogProvider {
         }
     }
 
-    private static void dumpLogcat(String reason) {
-        Thread worker = new Thread(() -> dumpLogcatNow(reason), "ElevenReader-CrashLogcat");
-        worker.setDaemon(true);
-        worker.start();
-    }
-
     // Synchronous crash-path capture prevents process death from racing the dump.
     private static void dumpLogcatNow(String reason) {
         java.lang.Process process = null;
         try {
             append("\n=== LOGCAT DUMP: " + reason + " ===");
-            process = new ProcessBuilder("logcat", "-d", "-v", "threadtime", "-t", "4000")
-                    .redirectErrorStream(true).start();
+            process = Runtime.getRuntime().exec(new String[] {
+                    "logcat", "-d", "-v", "threadtime", "-t", "4000"
+            });
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                 String line;
                 while ((line = reader.readLine()) != null) append(line);

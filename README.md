@@ -29,7 +29,7 @@ The player patch adds a **Download & export** choice to the existing download ac
 
 ## Latest Morphe candidate
 
-The latest successful bundle is available in [GitHub Actions run 52853393602](https://github.com/Abyssal-T/ElevenReader-Audiobook/actions/runs/52853393602). Download the `elevenreader-audiobook-morphe-latest` artifact; it contains `patches-0.1.0.mpp` and `patches-list.json`.
+The latest published bundle is available at [release v0.1.13](https://github.com/Abyssal-T/ElevenReader-Audiobook/releases/tag/v0.1.13). Download `patches-0.1.13.mpp` and import it with Morphe Manager. The CI build validates the patch bundle and local M4B worker; it does not replace testing against the exact ElevenReader APK on-device.
 
 ## Installation note
 
