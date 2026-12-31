@@ -44,7 +44,7 @@ public final class PlaybackExportWorker extends Worker {
         if (path == null || path.trim().isEmpty()) {
             return Result.failure(new Data.Builder().putString("error", "Missing export request path.").build());
         }
-        if (!OfflineAudioExportBridge.isPlaybackServiceAvailable()) {
+        if (!OfflineAudioExportBridge.ensurePlaybackServiceAvailable(getApplicationContext())) {
             return Result.retry();
         }
         AtomicBoolean cancelled = new AtomicBoolean(false);

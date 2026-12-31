@@ -722,6 +722,32 @@ public final class OfflineAudioExportBridge {
         return streamingServiceRef != null;
     }
 
+    /**
+     * Reacquire the singleton playback service from ElevenReader's Hilt component.
+     * This lets a WorkManager retry resume after Android recreates the app process,
+     * without requiring the user to reopen the reader or recreate its ViewModel.
+     */
+    public static boolean ensurePlaybackServiceAvailable(Context context) {
+        if (streamingServiceRef != null) return true;
+        if (context == null) return false;
+        try {
+            Object application = context.getApplicationContext();
+            Object component = invokeNoArg(application, "generatedComponent");
+            if (component == null) {
+                Object manager = invokeNoArg(application, "componentManager");
+                component = invokeNoArg(manager, "generatedComponent");
+            }
+            Object provider = fieldValue(component, "readsStreamingServiceProvider");
+            Object service = invokeNoArg(provider, "get");
+            if (service != null && "io.elevenlabs.data.services.ReadsStreamingService".equals(
+                    service.getClass().getName())) {
+                streamingServiceRef = service;
+                return true;
+            }
+        } catch (Throwable ignored) {}
+        return streamingServiceRef != null;
+    }
+
         public static void markExportPaused(Context context, File requestFile, String readId, String voiceId) {
         if (context == null || requestFile == null) return;
         SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
