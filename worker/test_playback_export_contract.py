@@ -36,6 +36,8 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertNotIn("getWorkManager", enqueue)
         self.assertNotIn("WorkManagerResourceContext", self.bridge)
         self.assertNotIn("WorkManager.initialize", self.bridge)
+        self.assertNotIn("Utils->setContext", self.patch)
+        self.assertIn("cancelLegacyWorkManagerJobs", self.patch)
         self.assertIn("android.permission.RUN_USER_INITIATED_JOBS", self.patch)
         self.assertIn("app.elevenreader.extension.PlaybackExportJobService", self.patch)
         self.assertIn("android.permission.BIND_JOB_SERVICE", self.patch)
