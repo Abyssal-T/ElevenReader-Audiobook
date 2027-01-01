@@ -188,8 +188,7 @@ public final class PlaybackExportJobService extends JobService {
             if (output == null) throw new IOException("Export completed without a published Downloads file.");
             postCompletionNotification(output);
         } catch (Throwable failure) {
-            String message = failure.getMessage() == null
-                    ? failure.getClass().getSimpleName() : failure.getMessage();
+            String message = mostSpecificFailureMessage(failure);
             if (active.stopped.get()) {
                 // onStopJob already recorded whether Android will reschedule this job.
                 // Do not overwrite a system-retry state with a user-cancel state.
@@ -272,8 +271,26 @@ public final class PlaybackExportJobService extends JobService {
     }
 
     private static boolean isRetryableExportFailure(Throwable failure) {
-        // User cancellation is never retried. Keep retries bounded by uidt_attempt
-        // and let JobScheduler apply its exponential backoff between attempts.
+        // Inspect the entire cause chain before considering the outer IOException:
+        // playback-stream wrappers otherwise hide permanent server-side denials.
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            String message = cause.getMessage();
+            if (message == null) continue;
+            String lower = message.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("unusual activity detected")
+                    || lower.contains("free tier access has been disabled")
+                    || lower.contains("not enough hours to play")
+                    || lower.contains("hcaptcha token unavailable")
+                    || lower.contains("inactiveappcaptchaexception")
+                    || lower.contains("export cancelled")
+                    || lower.contains("not enough free storage")
+                    || lower.contains("invalid export request")
+                    || lower.contains("missing or invalid")
+                    || lower.contains("unsupported audio")
+                    || lower.contains("invalid character timing")
+                    || lower.contains("does not have complete aligned audio")) return false;
+        }
+        // Only transient transport/stream failures should consume retry attempts.
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (cause instanceof java.net.SocketException
                     || cause instanceof java.net.SocketTimeoutException
@@ -283,18 +300,27 @@ public final class PlaybackExportJobService extends JobService {
             String message = cause.getMessage();
             if (message == null) continue;
             String lower = message.toLowerCase(java.util.Locale.ROOT);
-            if (lower.contains("export cancelled") || lower.contains("not enough free storage")
-                    || lower.contains("invalid export request") || lower.contains("missing or invalid")
-                    || lower.contains("unsupported audio") || lower.contains("invalid character timing")
-                    || lower.contains("does not have complete aligned audio")) return false;
-            if (lower.contains("playback stream") || lower.contains("playback audio chunk could not be saved")
+            if (lower.contains("playback stream")
+                    || lower.contains("playback audio chunk could not be saved")
                     || lower.contains("playback generation timed out")
                     || lower.contains("playback generation was interrupted")
-                    || lower.contains("stream ended before") || lower.contains("could not persist normal playback")
-                    || lower.contains("connection reset") || lower.contains("connection refused")
+                    || lower.contains("stream ended before")
+                    || lower.contains("could not persist normal playback")
+                    || lower.contains("connection reset")
+                    || lower.contains("connection refused")
                     || lower.contains("temporarily unavailable")) return true;
         }
         return false;
+    }
+
+    private static String mostSpecificFailureMessage(Throwable failure) {
+        String message = null;
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause.getMessage() != null && !cause.getMessage().trim().isEmpty()) {
+                message = cause.getMessage().trim();
+            }
+        }
+        return message == null ? failure.getClass().getSimpleName() : message;
     }
 
     private void updateStage(ActiveJob active, String stage, int progress, int total) {
