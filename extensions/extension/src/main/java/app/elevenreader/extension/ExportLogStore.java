@@ -121,17 +121,18 @@ public final class ExportLogStore {
         text.setText(preview);
         scroll.addView(text);
         final String previewText = preview;
+        final Activity hostActivity = activity;
         new AlertDialog.Builder(activity)
                 .setTitle("Audiobook export log")
                 .setView(scroll)
                 .setPositiveButton("Copy recent", (dialog, which) -> {
                     try {
-                        ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                        ClipboardManager clipboard = (ClipboardManager) hostActivity.getSystemService(Context.CLIPBOARD_SERVICE);
                         if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText(
                                 "Audiobook export log", previewText));
-                        Toast.makeText(activity, "Recent export log copied", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(hostActivity, "Recent export log copied", Toast.LENGTH_SHORT).show();
                     } catch (Throwable failure) {
-                        Toast.makeText(activity, "Could not copy export log", Toast.LENGTH_LONG).show();
+                        Toast.makeText(hostActivity, "Could not copy export log", Toast.LENGTH_LONG).show();
                     }
                 })
                 .setNeutralButton("Save full .txt", (dialog, which) -> saveFullLog(activity))
