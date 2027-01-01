@@ -314,15 +314,9 @@ val offlineAudioExportPatch = patch(
             is RegisterRangeInstruction -> uriQueryInstruction.startRegister + 1
             else -> error("Unsupported DEX invoke format for Uri.getQueryParameter.")
         }
-        // First retain the conservative absolute-URL recovery for malformed but
-        // recoverable URI wrappers. Opaque non-URL identifiers remain untouched.
-        streamingUriMethod.addInstructions(
-            uriQueryCallIndex,
-            """
-                invoke-static { v$uriReceiverRegister }, $CRASH_LOGGER->normalizeStreamingUriArgument(Ljava/lang/Object;)Landroid/net/Uri;
-                move-result-object v$uriReceiverRegister
-            """
-        )
+        // Replace the platform call itself. Do not insert a second URI-normalization
+        // call: the guard must be the immediate and only query-parameter operation
+        // at this callsite, regardless of whether the incoming URI is hierarchical.
         val safeQueryMethod = ImmutableMethodReference(
             "Lapp/elevenreader/extension/CrashLogProvider;",
             "safeGetQueryParameter",
@@ -331,7 +325,7 @@ val offlineAudioExportPatch = patch(
         )
         val implementation = streamingUriMethod.implementation
             ?: error("ensureVoiceIdQueryParam has no mutable DEX implementation.")
-        val guardedCallIndex = uriQueryCallIndex + 2
+        val guardedCallIndex = uriQueryCallIndex
         when (uriQueryInstruction) {
             is FiveRegisterInstruction -> implementation.replaceInstruction(
                 guardedCallIndex,
