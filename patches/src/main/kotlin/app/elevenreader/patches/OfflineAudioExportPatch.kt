@@ -10,12 +10,6 @@ import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceFile
 import app.morphe.patcher.patch.resourceXml
 import app.morphe.patcher.patch.listApkEntries
-import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
-import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
-import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c
-import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc
-import com.android.tools.smali.dexlib2.Opcode
-import com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference
 import app.morphe.patches.all.misc.extension.sharedExtensionPatch
 
 private const val EXPORT_BRIDGE =
@@ -70,25 +64,6 @@ private object WssStreamingSessionChunkEmitFingerprint : Fingerprint(
                 "Lio/elevenlabs/data/model/response/EnrichedAudioChunk;", "Ljz1;"
             ) &&
             method.returnType == "Ljava/lang/Object;"
-    },
-)
-
-private object StreamingApiVoiceIdUriFingerprint : Fingerprint(
-    // The crash stack identifies this helper by its stable, unobfuscated name.
-    // Its Uri can be held in a local register rather than passed as a parameter,
-    // so match the exact helper and patch the receiver at the getQueryParameter call.
-    custom = { method, classDef ->
-        classDef.type == "Lio/elevenlabs/data/services/StreamingApiChunkFlowFactory;" &&
-            method.name == "ensureVoiceIdQueryParam" &&
-            method.implementation?.instructions?.any { instruction ->
-                instruction is com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction &&
-                    (instruction.reference as? com.android.tools.smali.dexlib2.iface.reference.MethodReference)?.let { reference ->
-                        reference.definingClass == "Landroid/net/Uri;" &&
-                            reference.name == "getQueryParameter" &&
-                            reference.parameterTypes == listOf("Ljava/lang/String;") &&
-                            reference.returnType == "Ljava/lang/String;"
-                    } == true
-            } == true
     },
 )
 
@@ -274,86 +249,6 @@ val offlineAudioExportPatch = patch(
                 invoke-static { p0 }, $EXPORT_BRIDGE->capturePlayerViewModel(Ljava/lang/Object;)V
             """
         )
-
-        // Normalize the actual Uri receiver immediately before the failing
-        // getQueryParameter call. The receiver is often a local register, not a
-        // method parameter; injecting at method entry therefore misses it.
-        val streamingUriMethod = StreamingApiVoiceIdUriFingerprint.method
-        val uriQueryCallIndex = streamingUriMethod.implementation?.instructions
-            ?.indexOfFirst { instruction ->
-                instruction is com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction &&
-                    (instruction.reference as? com.android.tools.smali.dexlib2.iface.reference.MethodReference)?.let { reference ->
-                        reference.definingClass == "Landroid/net/Uri;" &&
-                            reference.name == "getQueryParameter" &&
-                            reference.parameterTypes == listOf("Ljava/lang/String;") &&
-                            reference.returnType == "Ljava/lang/String;"
-                    } == true
-            } ?: -1
-        require(uriQueryCallIndex >= 0) {
-            "Could not locate the Uri.getQueryParameter call in ensureVoiceIdQueryParam."
-        }
-        val uriQueryInstruction = streamingUriMethod.implementation!!.instructions
-            .elementAt(uriQueryCallIndex)
-        val uriReceiverRegister = when (uriQueryInstruction) {
-            is FiveRegisterInstruction -> {
-                require(uriQueryInstruction.registerCount >= 2) {
-                    "Uri.getQueryParameter is missing its URI or key register."
-                }
-                uriQueryInstruction.registerC
-            }
-            is RegisterRangeInstruction -> {
-                require(uriQueryInstruction.registerCount >= 2) {
-                    "Uri.getQueryParameter range invoke is missing its URI or key register."
-                }
-                uriQueryInstruction.startRegister
-            }
-            else -> error("Unsupported DEX invoke format for Uri.getQueryParameter.")
-        }
-        val uriKeyRegister = when (uriQueryInstruction) {
-            is FiveRegisterInstruction -> uriQueryInstruction.registerD
-            is RegisterRangeInstruction -> uriQueryInstruction.startRegister + 1
-            else -> error("Unsupported DEX invoke format for Uri.getQueryParameter.")
-        }
-        // Replace the platform call itself. Do not insert a second URI-normalization
-        // call: the guard must be the immediate and only query-parameter operation
-        // at this callsite, regardless of whether the incoming URI is hierarchical.
-        val safeQueryMethod = ImmutableMethodReference(
-            "Lapp/elevenreader/extension/CrashLogProvider;",
-            "safeGetQueryParameter",
-            listOf("Landroid/net/Uri;", "Ljava/lang/String;"),
-            "Ljava/lang/String;"
-        )
-        val implementation = streamingUriMethod.implementation
-            ?: error("ensureVoiceIdQueryParam has no mutable DEX implementation.")
-        val guardedCallIndex = uriQueryCallIndex
-        when (uriQueryInstruction) {
-            is FiveRegisterInstruction -> implementation.replaceInstruction(
-                guardedCallIndex,
-                BuilderInstruction35c(
-                    Opcode.INVOKE_STATIC, 2,
-                    uriReceiverRegister, uriKeyRegister, 0, 0, 0, safeQueryMethod
-                )
-            )
-            is RegisterRangeInstruction -> implementation.replaceInstruction(
-                guardedCallIndex,
-                BuilderInstruction3rc(
-                    Opcode.INVOKE_STATIC_RANGE,
-                    uriReceiverRegister, 2, safeQueryMethod
-                )
-            )
-            else -> error("Unsupported DEX invoke format for Uri.getQueryParameter.")
-        }
-        val guardedInstruction = implementation.instructions.elementAt(guardedCallIndex)
-        val guardedReference = (guardedInstruction as?
-            com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)?.reference as?
-            com.android.tools.smali.dexlib2.iface.reference.MethodReference
-        require(guardedReference != null &&
-            guardedReference.definingClass == "Lapp/elevenreader/extension/CrashLogProvider;" &&
-            guardedReference.name == "safeGetQueryParameter" &&
-            guardedReference.parameterTypes == listOf("Landroid/net/Uri;", "Ljava/lang/String;") &&
-            guardedReference.returnType == "Ljava/lang/String;") {
-            "The opaque-URI-safe query guard was not installed at the original DEX callsite."
-        }
 
         // Capture enriched MP3 + character-alignment events only for the tagged,
         // patch-owned streaming sessions. Ordinary player streams are untouched.
