@@ -2060,9 +2060,8 @@ public final class OfflineAudioExportBridge {
                                 .remove(PREF_LAST_CHECKPOINT_REQUEST).remove(PREF_LAST_CHECKPOINT_WORK_NAME);
                         if (requestPath.equals(activePath)) {
                             clearPendingExport(activity.getApplicationContext());
-                        } else {
-                            cleanup.apply();
                         }
+                        cleanup.apply();
                         preferences.edit().putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
                                 .putBoolean(PREF_UIDT_RUNNING, false)
                                 .putString(PREF_UIDT_STATE, "IDLE")
