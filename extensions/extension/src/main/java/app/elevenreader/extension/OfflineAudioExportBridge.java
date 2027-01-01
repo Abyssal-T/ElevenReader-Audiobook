@@ -2048,49 +2048,57 @@ public final class OfflineAudioExportBridge {
         new AlertDialog.Builder(activity).setTitle("Delete saved chapter audio?")
                 .setMessage("This permanently deletes the verified chapter audio for the current selection. It does not delete any M4B already saved in Downloads.")
                 .setPositiveButton("Delete saved audio", (dialog, which) -> {
-                    try {
-                        String currentRequestPath = preferences.getString(PREF_REQUEST_PATH, null);
-                        if (requestPath.equals(currentRequestPath)) {
-                            cancelUserInitiatedExport(activity.getApplicationContext());
-                        }
-                        File requestFile = new File(requestPath).getCanonicalFile();
-                        File requestRoot = new File(activity.getFilesDir(), "elevenreader-export-requests").getCanonicalFile();
-                        if (!requestFile.toPath().startsWith(requestRoot.toPath())) {
-                            throw new IOException("The saved request is outside the exporter request directory.");
-                        }
-                        JSONObject request = new JSONObject(readUtf8(requestFile));
-                        String readId = request.getString("readId");
-                        String voiceId = request.getString("voiceId");
-                        String key = request.optString("selectionKey", "all");
-                        String suffix = "all".equals(key) ? "" : "-sel-" + safeBookName(key);
-                        File root = new File(activity.getFilesDir(), "elevenreader-exports").getCanonicalFile();
-                        File book = new File(root, safeBookName(readId) + "-" + safeBookName(voiceId)
-                                + "-playback" + suffix).getCanonicalFile();
-                        if (!book.toPath().startsWith(root.toPath())) {
-                            throw new IOException("The checkpoint directory is outside the exporter storage directory.");
-                        }
-                        deleteDirectoryTree(book);
-                        requestFile.delete();
-                        String activePath = preferences.getString(PREF_REQUEST_PATH, null);
-                        SharedPreferences.Editor cleanup = preferences.edit()
-                                .remove(PREF_LAST_CHECKPOINT_REQUEST).remove(PREF_LAST_CHECKPOINT_WORK_NAME);
-                        if (requestPath.equals(activePath)) {
-                            clearPendingExport(activity.getApplicationContext());
-                        }
-                        cleanup.apply();
-                        preferences.edit().putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
-                                .putBoolean(PREF_UIDT_RUNNING, false)
-                                .putString(PREF_UIDT_STATE, "IDLE")
-                                .putString(PREF_UIDT_STAGE, "Saved chapter audio deleted.")
-                                .remove(PREF_UIDT_ERROR).commit();
-                        ExportLogStore.recordEvent("saved_chapter_checkpoints_deleted selection=" + safeLogValue(key));
-                        Toast.makeText(activity, "Saved chapter audio deleted. Existing Downloads M4Bs were not changed.", Toast.LENGTH_LONG).show();
-                    } catch (Throwable failure) {
-                        ExportLogStore.recordException("Could not delete saved chapter audio", failure);
-                        new AlertDialog.Builder(activity).setTitle("Could not delete saved audio")
-                                .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
-                                .setPositiveButton("OK", null).show();
+                    String activePath = preferences.getString(PREF_REQUEST_PATH, null);
+                    if (requestPath.equals(activePath)) {
+                        cancelUserInitiatedExport(activity.getApplicationContext());
                     }
+                    new Thread(() -> {
+                        boolean locked = false;
+                        try {
+                            locked = EXPORT_EXECUTION_LOCK.tryLock(60L, TimeUnit.SECONDS);
+                            if (!locked) throw new IOException("The exporter is still stopping. Try again in a moment.");
+                            File requestFile = new File(requestPath).getCanonicalFile();
+                            File requestRoot = new File(activity.getFilesDir(), "elevenreader-export-requests").getCanonicalFile();
+                            if (!requestFile.toPath().startsWith(requestRoot.toPath())) {
+                                throw new IOException("The saved request is outside the exporter request directory.");
+                            }
+                            JSONObject request = new JSONObject(readUtf8(requestFile));
+                            String readId = request.getString("readId");
+                            String voiceId = request.getString("voiceId");
+                            String key = request.optString("selectionKey", "all");
+                            String suffix = "all".equals(key) ? "" : "-sel-" + safeBookName(key);
+                            File root = new File(activity.getFilesDir(), "elevenreader-exports").getCanonicalFile();
+                            File book = new File(root, safeBookName(readId) + "-" + safeBookName(voiceId)
+                                    + "-playback" + suffix).getCanonicalFile();
+                            if (!book.toPath().startsWith(root.toPath())) {
+                                throw new IOException("The checkpoint directory is outside the exporter storage directory.");
+                            }
+                            deleteDirectoryTree(book);
+                            requestFile.delete();
+                            if (requestPath.equals(preferences.getString(PREF_REQUEST_PATH, null))) {
+                                clearPendingExport(activity.getApplicationContext());
+                            }
+                            preferences.edit().remove(PREF_LAST_CHECKPOINT_REQUEST)
+                                    .remove(PREF_LAST_CHECKPOINT_WORK_NAME)
+                                    .putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
+                                    .putBoolean(PREF_UIDT_RUNNING, false)
+                                    .putString(PREF_UIDT_STATE, "IDLE")
+                                    .putString(PREF_UIDT_STAGE, "Saved chapter audio deleted.")
+                                    .remove(PREF_UIDT_ERROR).commit();
+                            ExportLogStore.recordEvent("saved_chapter_checkpoints_deleted selection=" + safeLogValue(key));
+                            activity.runOnUiThread(() -> Toast.makeText(activity,
+                                    "Saved chapter audio deleted. Existing Downloads M4Bs were not changed.",
+                                    Toast.LENGTH_LONG).show());
+                        } catch (Throwable failure) {
+                            ExportLogStore.recordException("Could not delete saved chapter audio", failure);
+                            activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
+                                    .setTitle("Could not delete saved audio")
+                                    .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
+                                    .setPositiveButton("OK", null).show());
+                        } finally {
+                            if (locked) EXPORT_EXECUTION_LOCK.unlock();
+                        }
+                    }, "ElevenReader-Delete-Checkpoints").start();
                 })
                 .setNegativeButton("Keep saved audio", null).show();
     }
