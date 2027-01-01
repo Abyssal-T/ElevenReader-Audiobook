@@ -888,7 +888,15 @@ public final class OfflineAudioExportBridge {
             Activity activity = getCurrentActivity();
             if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
             String readId = uri.getQueryParameter("read_id");
-            if (readId == null || readId.trim().isEmpty()) readId = uri.getLastPathSegment();
+            if (readId == null || readId.trim().isEmpty()) {
+                List<String> pathSegments = uri.getPathSegments();
+                for (int i = 0; i + 1 < pathSegments.size(); i++) {
+                    if ("v2".equals(pathSegments.get(i))) {
+                        readId = pathSegments.get(i + 1);
+                        break;
+                    }
+                }
+            }
             if (readId == null || readId.trim().isEmpty()) readId = readIdOf(currentReadMeta);
             if (readId == null || readId.trim().isEmpty()) return;
             SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
