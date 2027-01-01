@@ -1386,7 +1386,8 @@ public final class OfflineAudioExportBridge {
                 request.optString("language", ""), request.optString("genre", ""),
                 request.optString("publicationDate", ""), request.optString("description", ""),
                 request.optString("coverUrl", ""), chapters, outputDirectory,
-                progressListener, cancelSignal, selection, assembleOnly);
+                progressListener, cancelSignal, selection, assembleOnly,
+                request.optString("checkpointSelectionKey", request.optString("selectionKey", "all")));
         if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
         String selectionKey = request.optString("selectionKey", "all");
         String outputBase = safeBookName(title) + "-" + safeBookName(readId) + "-"
@@ -1866,49 +1867,62 @@ public final class OfflineAudioExportBridge {
 
     /** Hash verification is performed off the UI thread; large books may contain many gigabytes. */
         private static void assembleSavedAudio(Activity activity) {
-        if (activity == null || activity.isFinishing()) return;
-        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String requestPath = preferences.getString(PREF_REQUEST_PATH,
-                preferences.getString(PREF_LAST_CHECKPOINT_REQUEST, null));
-        String workName = preferences.getString(PREF_WORK_NAME,
-                preferences.getString(PREF_LAST_CHECKPOINT_WORK_NAME, null));
-        if (requestPath == null || workName == null || !new File(requestPath).isFile()) {
-            Toast.makeText(activity, "There is no saved export selection to assemble.", Toast.LENGTH_LONG).show();
-            return;
+        showSavedChapterManager(activity);
+    }
+
+    private static void startSavedAudioAssembly(Activity activity, JSONObject sourceRequest,
+            Set<Integer> selectedIndices) throws Exception {
+        if (selectedIndices == null || selectedIndices.isEmpty()) {
+            throw new IOException("Select at least one verified saved chapter to assemble.");
         }
+        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         if (isUserInitiatedExportActive(activity.getApplicationContext(), preferences,
                 preferences.getInt(PREF_UIDT_JOB_ID, -1))) {
-            Toast.makeText(activity, "Cancel or wait for the current generation before assembling saved audio.", Toast.LENGTH_LONG).show();
-            return;
+            throw new IOException("Cancel or wait for the current generation before assembling saved audio.");
         }
-        try {
-            File requestFile = new File(requestPath);
-            JSONObject request = new JSONObject(readUtf8(requestFile));
-            request.put("assembleOnly", true);
-            File temporary = new File(requestFile.getParentFile(), requestFile.getName() + ".tmp");
-            try (FileOutputStream output = new FileOutputStream(temporary)) {
-                output.write(request.toString().getBytes("UTF-8"));
-                output.getFD().sync();
-            }
-            moveReplacing(temporary, requestFile);
-            preferences.edit().putBoolean(PREF_PENDING, true)
-                    .putString(PREF_REQUEST_PATH, requestPath)
-                    .putString(PREF_WORK_NAME, workName)
-                    .putString(PREF_READ_ID, request.optString("readId", ""))
-                    .putString(PREF_VOICE_ID, request.optString("voiceId", ""))
-                    .putBoolean(PREF_PAUSED, false)
-                    .putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
-                    .putInt(PREF_UIDT_GENERATION, preferences.getInt(PREF_UIDT_GENERATION, 0) + 1)
-                    .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).commit();
-            enqueueExportWork(activity.getApplicationContext(), requestFile, workName, true);
-            ExportLogStore.recordEvent("saved_audio_assembly_requested request=" + requestFile.getName());
-            Toast.makeText(activity, "Assembling verified saved chapters into one M4B. No audio will be regenerated.", Toast.LENGTH_LONG).show();
-        } catch (Throwable failure) {
-            ExportLogStore.recordException("Could not start saved-audio assembly", failure);
-            new AlertDialog.Builder(activity).setTitle("Could not assemble saved audio")
-                    .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
-                    .setPositiveButton("OK", null).show();
+        JSONArray selected = new JSONArray();
+        List<Integer> ordered = new ArrayList<>(selectedIndices);
+        Collections.sort(ordered);
+        StringBuilder signature = new StringBuilder();
+        for (Integer index : ordered) {
+            selected.put(index);
+            signature.append(index).append(',');
         }
+        String subsetKey = sha256(signature.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                .substring(0, 16);
+        JSONObject request = new JSONObject(sourceRequest.toString());
+        request.put("requestId", UUID.randomUUID().toString());
+        request.put("selectedChapterIndices", selected);
+        request.put("checkpointSelectionKey", sourceRequest.optString("selectionKey", "all"));
+        request.put("selectionKey", "saved-" + subsetKey);
+        request.put("assembleOnly", true);
+        File requestDirectory = new File(activity.getFilesDir(), "elevenreader-export-requests");
+        if (!requestDirectory.isDirectory() && !requestDirectory.mkdirs()) {
+            throw new IOException("Could not create saved-audio assembly request directory.");
+        }
+        File requestFile = new File(requestDirectory, request.getString("requestId") + ".json");
+        try (FileOutputStream output = new FileOutputStream(requestFile)) {
+            output.write(request.toString().getBytes("UTF-8"));
+            output.getFD().sync();
+        }
+        String baseWorkName = preferences.getString(PREF_WORK_NAME,
+                preferences.getString(PREF_LAST_CHECKPOINT_WORK_NAME, "elevenreader-export"));
+        String workName = baseWorkName + "-saved-" + subsetKey;
+        preferences.edit().putBoolean(PREF_PENDING, true)
+                .putString(PREF_REQUEST_PATH, requestFile.getAbsolutePath())
+                .putString(PREF_WORK_NAME, workName)
+                .putString(PREF_READ_ID, request.optString("readId", ""))
+                .putString(PREF_VOICE_ID, request.optString("voiceId", ""))
+                .putBoolean(PREF_PAUSED, false)
+                .putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
+                .putInt(PREF_UIDT_GENERATION, preferences.getInt(PREF_UIDT_GENERATION, 0) + 1)
+                .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).commit();
+        enqueueExportWork(activity.getApplicationContext(), requestFile, workName, true);
+        ExportLogStore.recordEvent("saved_audio_assembly_requested selected=" + ordered.size()
+                + " checkpointKey=" + safeLogValue(request.optString("checkpointSelectionKey", "all")));
+        Toast.makeText(activity, "Assembling " + ordered.size()
+                + " verified saved chapter(s) into one M4B. No audio will be regenerated.",
+                Toast.LENGTH_LONG).show();
     }
 
     private static void discardPendingRequest(Activity activity) {
@@ -1952,7 +1966,8 @@ public final class OfflineAudioExportBridge {
         }
         try {
             JSONObject request = new JSONObject(readUtf8(new File(requestPath)));
-            String key = request.optString("selectionKey", "all");
+            String key = request.optString("checkpointSelectionKey",
+                    request.optString("selectionKey", "all"));
             String suffix = "all".equals(key) ? "" : "-sel-" + safeBookName(key);
             File root = new File(activity.getFilesDir(), "elevenreader-exports").getCanonicalFile();
             File directory = new File(root, safeBookName(request.getString("readId")) + "-"
@@ -1962,8 +1977,10 @@ public final class OfflineAudioExportBridge {
                     name.matches("chapter-[0-9]{5}\\.meta\\.json"));
             List<File> validSidecars = new ArrayList<>();
             List<File> audioFiles = new ArrayList<>();
+            List<Integer> chapterIndices = new ArrayList<>();
             List<String> labels = new ArrayList<>();
             if (sidecars != null) {
+                Arrays.sort(sidecars, Comparator.comparing(File::getName));
                 for (File sidecar : sidecars) {
                     try {
                         JSONObject json = new JSONObject(readUtf8(sidecar));
@@ -1978,6 +1995,7 @@ public final class OfflineAudioExportBridge {
                         String title = json.optString("title", "Chapter " + (index + 1));
                         validSidecars.add(sidecar);
                         audioFiles.add(audio);
+                        chapterIndices.add(index);
                         labels.add(String.format(Locale.ROOT, "%04d  %s  ·  %s",
                                 index + 1, title, android.text.format.Formatter.formatFileSize(activity, bytes)));
                     } catch (Throwable ignored) {}
@@ -1990,48 +2008,82 @@ public final class OfflineAudioExportBridge {
                 return;
             }
             android.widget.ListView list = new android.widget.ListView(activity);
-            list.setChoiceMode(android.widget.ListView.CHOICE_MODE_SINGLE);
+            list.setChoiceMode(android.widget.ListView.CHOICE_MODE_MULTIPLE);
             list.setAdapter(new android.widget.ArrayAdapter<>(activity,
-                    android.R.layout.simple_list_item_single_choice, labels));
-            list.setItemChecked(0, true);
+                    android.R.layout.simple_list_item_multiple_choice, labels));
+            android.widget.TextView hint = new android.widget.TextView(activity);
+            hint.setText("Select any combination of verified chapters. Assemble creates one M4B containing only the selected saved chapters.");
+            hint.setPadding(settingsDp(activity, 18), settingsDp(activity, 12),
+                    settingsDp(activity, 18), settingsDp(activity, 8));
+            android.widget.LinearLayout content = new android.widget.LinearLayout(activity);
+            content.setOrientation(android.widget.LinearLayout.VERTICAL);
+            content.addView(hint);
+            content.addView(list, new android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, settingsDp(activity, 380)));
             AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Manage saved chapters")
-                    .setView(list).setPositiveButton("Delete selected", null)
+                    .setView(content).setPositiveButton("Assemble selected", null)
+                    .setNeutralButton("Delete selected", null)
                     .setNegativeButton("Close", null).create();
-            dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                int selected = list.getCheckedItemPosition();
-                if (selected < 0 || selected >= validSidecars.size()) {
-                    Toast.makeText(activity, "Choose a saved chapter first.", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                File sidecar = validSidecars.get(selected);
-                File audio = audioFiles.get(selected);
-                new AlertDialog.Builder(activity).setTitle("Delete this chapter?")
-                        .setMessage("Delete " + labels.get(selected) + "? Other saved chapters and completed M4Bs will be kept.")
-                        .setPositiveButton("Delete chapter", (d, w) -> {
-                            dialog.dismiss();
-                            new Thread(() -> {
-                                boolean locked = false;
-                                try {
-                                    locked = EXPORT_EXECUTION_LOCK.tryLock(60L, TimeUnit.SECONDS);
-                                    if (!locked) throw new IOException("The exporter is still stopping. Try again in a moment.");
-                                    if (audio.exists() && !audio.delete()) throw new IOException("Could not delete the chapter audio file.");
-                                    if (sidecar.exists() && !sidecar.delete()) throw new IOException("Could not delete the chapter checkpoint record.");
-                                    ExportLogStore.recordEvent("saved_chapter_deleted index=" + (selected + 1));
-                                    activity.runOnUiThread(() -> Toast.makeText(activity,
-                                            "Saved chapter deleted. Other chapters were kept.", Toast.LENGTH_LONG).show());
-                                } catch (Throwable failure) {
-                                    ExportLogStore.recordException("Could not delete saved chapter", failure);
-                                    activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
-                                            .setTitle("Could not delete chapter")
-                                            .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
-                                            .setPositiveButton("OK", null).show());
-                                } finally {
-                                    if (locked) EXPORT_EXECUTION_LOCK.unlock();
-                                }
-                            }, "ElevenReader-Delete-Chapter").start();
-                        })
-                        .setNegativeButton("Keep chapter", null).show();
-            }));
+            dialog.setOnShowListener(ignored -> {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                    android.util.SparseBooleanArray checked = list.getCheckedItemPositions();
+                    Set<Integer> selected = new HashSet<>();
+                    for (int i = 0; i < labels.size(); i++) if (checked.get(i)) selected.add(chapterIndices.get(i));
+                    if (selected.isEmpty()) {
+                        Toast.makeText(activity, "Select at least one verified chapter to assemble.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    try {
+                        startSavedAudioAssembly(activity, request, selected);
+                        dialog.dismiss();
+                    } catch (Throwable failure) {
+                        ExportLogStore.recordException("Could not start selected saved-audio assembly", failure);
+                        new AlertDialog.Builder(activity).setTitle("Could not assemble saved chapters")
+                                .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
+                                .setPositiveButton("OK", null).show();
+                    }
+                });
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                    android.util.SparseBooleanArray checked = list.getCheckedItemPositions();
+                    List<Integer> selectedPositions = new ArrayList<>();
+                    for (int i = 0; i < labels.size(); i++) if (checked.get(i)) selectedPositions.add(i);
+                    if (selectedPositions.isEmpty()) {
+                        Toast.makeText(activity, "Select at least one saved chapter to delete.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    new AlertDialog.Builder(activity).setTitle("Delete selected saved chapters?")
+                            .setMessage("Permanently delete " + selectedPositions.size()
+                                    + " verified chapter(s)? Other saved chapters and completed M4Bs will be kept.")
+                            .setPositiveButton("Delete chapters", (d, w) -> {
+                                dialog.dismiss();
+                                new Thread(() -> {
+                                    boolean locked = false;
+                                    try {
+                                        locked = EXPORT_EXECUTION_LOCK.tryLock(60L, TimeUnit.SECONDS);
+                                        if (!locked) throw new IOException("The exporter is still stopping. Try again in a moment.");
+                                        for (Integer position : selectedPositions) {
+                                            File audio = audioFiles.get(position);
+                                            File sidecar = validSidecars.get(position);
+                                            if (audio.exists() && !audio.delete()) throw new IOException("Could not delete " + audio.getName());
+                                            if (sidecar.exists() && !sidecar.delete()) throw new IOException("Could not delete " + sidecar.getName());
+                                            ExportLogStore.recordEvent("saved_chapter_deleted index=" + (chapterIndices.get(position) + 1));
+                                        }
+                                        activity.runOnUiThread(() -> Toast.makeText(activity,
+                                                "Deleted " + selectedPositions.size() + " saved chapter(s).",
+                                                Toast.LENGTH_LONG).show());
+                                    } catch (Throwable failure) {
+                                        ExportLogStore.recordException("Could not delete selected saved chapters", failure);
+                                        activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
+                                                .setTitle("Could not delete chapters")
+                                                .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
+                                                .setPositiveButton("OK", null).show());
+                                    } finally {
+                                        if (locked) EXPORT_EXECUTION_LOCK.unlock();
+                                    }
+                                }, "ElevenReader-Delete-Chapters").start();
+                            }).setNegativeButton("Keep chapters", null).show();
+                });
+            });
             dialog.show();
         } catch (Throwable failure) {
             new AlertDialog.Builder(activity).setTitle("Saved chapters unavailable")
@@ -2864,7 +2916,8 @@ public final class OfflineAudioExportBridge {
             String author, String narrator, String language, String genre,
             String publicationDate, String description, String coverUrl,
             JSONArray chapters, File outputDirectory, ExportProgressListener progressListener,
-            AtomicBoolean cancelSignal, ExportSelection selection, boolean assembleOnly
+            AtomicBoolean cancelSignal, ExportSelection selection, boolean assembleOnly,
+            String checkpointSelectionKey
     ) throws IOException, JSONException {
         if (context == null || readId == null || voiceId == null
                 || bookTitle == null || bookTitle.trim().isEmpty()) {
@@ -2875,7 +2928,7 @@ public final class OfflineAudioExportBridge {
         if (chapters == null || chapters.length() < 1 || chapters.length() > MAX_CHAPTERS) {
             throw new IOException("Invalid chapter list.");
         }
-        if (streamingServiceRef == null) {
+        if (!assembleOnly && streamingServiceRef == null) {
             throw new IOException("ElevenReader's normal playback service is not initialized. Open the book in the player and retry.");
         }
         if (!outputDirectory.isDirectory() && !outputDirectory.mkdirs()) {
@@ -2913,8 +2966,10 @@ public final class OfflineAudioExportBridge {
         }
         if (rows.isEmpty()) throw new IOException("Select at least one chapter to export.");
 
-        String selectionSuffix = selection == null || "all".equals(selection.key)
-                ? "" : "-sel-" + selection.key;
+        String directoryKey = checkpointSelectionKey == null || checkpointSelectionKey.isEmpty()
+                ? (selection == null ? "all" : selection.key) : checkpointSelectionKey;
+        String selectionSuffix = "all".equals(directoryKey)
+                ? "" : "-sel-" + safeBookName(directoryKey);
         File bookDirectory = new File(outputDirectory, safeBookName(readId) + "-"
                 + safeBookName(voiceId) + "-playback" + selectionSuffix);
         if (!bookDirectory.isDirectory() && !bookDirectory.mkdirs()) {
