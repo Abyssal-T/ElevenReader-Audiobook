@@ -433,10 +433,10 @@ public final class OfflineAudioExportBridge {
         return audioHash;
     }
 
-    private static long directoryFileBytes(File directory) {
+    private static long directoryFileBytes(File directory) throws IOException {
         if (directory == null || !directory.isDirectory()) return 0L;
         File[] files = directory.listFiles();
-        if (files == null) return 0L;
+        if (files == null) throw new IOException("Could not inspect pending unaligned audio storage.");
         long total = 0L;
         for (File file : files) {
             if (file.isFile()) {
