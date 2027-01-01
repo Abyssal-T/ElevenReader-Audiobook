@@ -339,6 +339,23 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("audio_chunk_checkpoint_saved", capture)
         self.assertIn("private static String describeChunkShape(", self.bridge)
 
+    def test_alignmentless_audio_diagnostics_are_content_safe_and_actionable(self):
+        capture = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
+        self.assertIn("describeAlignmentlessPayload(enrichedChunk, audioValue)", capture)
+        helper = method_body(self.bridge, "private static String describeAlignmentlessPayload(")
+        for field in ("isModeratedText", "getSpeakers", "decodedBytes", "audioSignature"):
+            self.assertIn(field, helper)
+        self.assertIn("Base64.decode(encoded, Base64.DEFAULT)", helper)
+        self.assertNotIn("append(encoded)", helper)
+        self.assertIn("private static String describeAudioSignature(", self.bridge)
+
+    def test_terminal_worker_state_cannot_be_overridden_by_stale_heartbeat(self):
+        status = method_body(self.bridge, "private static void showExportStatus(")
+        self.assertIn('boolean terminalState = "FAILED".equals(workerState)', status)
+        self.assertIn('|| "PAUSED".equals(workerState) || "COMPLETED".equals(workerState)', status)
+        self.assertIn('if (!terminalState && freshHeartbeat)', status)
+        self.assertIn('else if (!terminalState && active)', status)
+
     def test_export_progress_emits_actionable_stages_and_chapter_checkpoints(self):
         capture = method_body(self.bridge, "private static void captureAndExportRange(")
         for event in ("Preparing chapters", "Connecting playback stream", "Playback stream connected",
