@@ -335,7 +335,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("normal_playback_chunk_alignment_missing chunkClass=", capture)
         self.assertIn("describeChunkShape(enrichedChunk)", capture)
         self.assertIn("refusing to save unaligned audio", capture)
-        self.assertIn("normal_playback_terminal_control_chunk_ignored", capture)
+        self.assertIn("normal_playback_empty_control_chunk_ignored", capture)
         self.assertIn("audio_chunk_checkpoint_saved", capture)
         self.assertIn("private static String describeChunkShape(", self.bridge)
 
