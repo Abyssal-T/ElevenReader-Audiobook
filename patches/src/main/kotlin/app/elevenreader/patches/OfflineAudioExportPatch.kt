@@ -343,6 +343,16 @@ val offlineAudioExportPatch = patch(
             )
             else -> error("Unsupported DEX invoke format for Uri.getQueryParameter.")
         }
+        val guardedInstruction = implementation.instructions.elementAt(guardedCallIndex)
+        val guardedReference = (guardedInstruction as?
+            com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)?.reference as?
+            com.android.tools.smali.dexlib2.iface.reference.MethodReference
+        require(guardedReference?.definingClass == "Lapp/elevenreader/extension/CrashLogProvider;" &&
+            guardedReference.name == "safeGetQueryParameter" &&
+            guardedReference.parameterTypes == listOf("Landroid/net/Uri;", "Ljava/lang/String;") &&
+            guardedReference.returnType == "Ljava/lang/String;") {
+            "The opaque-URI-safe query guard was not installed at the original DEX callsite."
+        }
 
         // Capture enriched MP3 + character-alignment events only for the tagged,
         // patch-owned streaming sessions. Ordinary player streams are untouched.
