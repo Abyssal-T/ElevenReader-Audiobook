@@ -161,8 +161,14 @@ public final class PlaybackExportJobService extends JobService {
                             updateStage(active, "Generating playback audio", 0, 0);
                         }
                         @Override public void onRangeProgress(long captured, long total) {
-                            int percent = total <= 0 ? 0 : (int) Math.min(100L, captured * 100L / total);
-                            updateStage(active, "Generating playback audio " + percent + "%", percent, 100);
+                            // Keep sub-one-percent movement visible on very large books
+                            // instead of rounding a real capture advance down to 0%.
+                            long tenthsPercent = total <= 0 ? 0L
+                                    : Math.min(1000L, captured * 1000L / total);
+                            String percentage = (tenthsPercent / 10L) + "."
+                                    + (tenthsPercent % 10L) + "%";
+                            updateStage(active, "Generating playback audio " + percentage,
+                                    (int) tenthsPercent, 1000);
                         }
                         @Override public void onAssemblyProgress(int percent) {
                             updateStage(active, "Assembling M4B " + percent + "%", percent, 100);
