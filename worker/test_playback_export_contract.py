@@ -158,6 +158,21 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("RETRY_DOWNLOAD", body)
         self.assertIn("CANCEL_DOWNLOAD", body)
 
+    def test_export_settings_require_explicit_scope_and_preserve_active_request(self):
+        begin = method_body(self.bridge, "private static void beginExport(Activity activity, ExportSelection selection, boolean previewBeforeAssembly)")
+        self.assertIn("PREF_PENDING", begin)
+        self.assertIn("An export is already pending", begin)
+        self.assertLess(begin.index("existing.getBoolean(PREF_PENDING, false)"),
+                        begin.index("persistPendingExport(activity, readId, voiceId)"))
+        options = method_body(self.bridge, "private static void showExportStartOptions(")
+        self.assertIn("Full audiobook", options)
+        self.assertIn("Choose chapters", options)
+        dashboard = method_body(self.bridge, "private static void showExportChoices(")
+        for action in ("Create audiobook", "Choose chapters", "Export progress", "Audiobook export log"):
+            self.assertIn(action, dashboard)
+        self.assertIn("No active export", dashboard)
+
+
     def test_normal_playback_stream_is_the_audio_source(self):
         self.assertIn("WssStreamingSessionChunkEmitFingerprint", self.patch)
         self.assertIn("captureEnrichedAudioChunk", self.patch)
