@@ -1395,61 +1395,136 @@ public final class OfflineAudioExportBridge {
 
     private static void showExportChoices(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        ExportLogStore.initialize(activity);
+        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean pending = preferences.getBoolean(PREF_PENDING, false);
+        String state = preferences.getString(PREF_UIDT_STATE, pending ? "PENDING" : "IDLE");
+        String stage = preferences.getString(PREF_UIDT_STAGE, "");
+        String title = preferences.getString(PREF_LAST_OUTPUT_TITLE, "");
+        String lastOutput = preferences.getString(PREF_LAST_OUTPUT_URI, null);
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
         android.widget.LinearLayout panel = new android.widget.LinearLayout(activity);
         panel.setOrientation(android.widget.LinearLayout.VERTICAL);
-        panel.setPadding(0, settingsDp(activity, 4), 0, settingsDp(activity, 4));
+        int outer = settingsDp(activity, 18);
+        panel.setPadding(outer, settingsDp(activity, 8), outer, settingsDp(activity, 16));
+        scroll.addView(panel);
 
         android.widget.TextView intro = new android.widget.TextView(activity);
-        intro.setText("Manage audiobook exports and patch diagnostics.");
+        intro.setText("Create a single chaptered M4B from ElevenReader playback. Choose the scope before capture starts.");
         intro.setTextSize(14f);
-        intro.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary,
-                android.graphics.Color.LTGRAY));
-        intro.setPadding(settingsDp(activity, 24), settingsDp(activity, 8),
-                settingsDp(activity, 24), settingsDp(activity, 18));
+        intro.setLineSpacing(settingsDp(activity, 3), 1f);
+        intro.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary, android.graphics.Color.LTGRAY));
+        intro.setPadding(settingsDp(activity, 4), settingsDp(activity, 4), settingsDp(activity, 4), settingsDp(activity, 16));
         panel.addView(intro);
 
-        android.widget.TextView section = new android.widget.TextView(activity);
-        section.setText("AUDIOBOOK EXPORT");
-        section.setTextSize(11f);
-        section.setLetterSpacing(0.08f);
-        section.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
-        section.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary,
-                android.graphics.Color.GRAY));
-        section.setPadding(settingsDp(activity, 24), settingsDp(activity, 8),
-                settingsDp(activity, 24), settingsDp(activity, 8));
-        panel.addView(section);
+        android.widget.LinearLayout statusCard = new android.widget.LinearLayout(activity);
+        statusCard.setOrientation(android.widget.LinearLayout.VERTICAL);
+        statusCard.setPadding(settingsDp(activity, 16), settingsDp(activity, 14), settingsDp(activity, 16), settingsDp(activity, 14));
+        android.graphics.drawable.GradientDrawable cardBg = new android.graphics.drawable.GradientDrawable();
+        cardBg.setColor(resolveThemeColor(activity, android.R.attr.colorBackground, 0xff202124));
+        cardBg.setCornerRadius(settingsDp(activity, 14));
+        cardBg.setStroke(Math.max(1, settingsDp(activity, 1)), resolveThemeColor(activity, android.R.attr.listDivider, 0x33808080));
+        statusCard.setBackground(cardBg);
+        android.widget.TextView statusHeading = new android.widget.TextView(activity);
+        statusHeading.setText("EXPORT STATUS");
+        statusHeading.setTextSize(11f);
+        statusHeading.setLetterSpacing(0.08f);
+        statusHeading.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        statusHeading.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary, android.graphics.Color.LTGRAY));
+        statusCard.addView(statusHeading);
+        android.widget.TextView statusValue = new android.widget.TextView(activity);
+        statusValue.setText(pending ? ("Export " + state.toLowerCase(Locale.ROOT).replace('_', ' ')) : "No active export");
+        statusValue.setTextSize(18f);
+        statusValue.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        statusValue.setTextColor(resolveThemeColor(activity, android.R.attr.textColorPrimary, android.graphics.Color.WHITE));
+        statusValue.setPadding(0, settingsDp(activity, 7), 0, settingsDp(activity, 3));
+        statusCard.addView(statusValue);
+        android.widget.TextView statusDetail = new android.widget.TextView(activity);
+        String detail = stage == null || stage.trim().isEmpty()
+                ? (lastOutput == null ? "Start a new audiobook export to begin." : "Last M4B: " + (title == null ? "" : title))
+                : stage;
+        statusDetail.setText(detail);
+        statusDetail.setTextSize(13f);
+        statusDetail.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary, android.graphics.Color.LTGRAY));
+        statusCard.addView(statusDetail);
+        panel.addView(statusCard);
 
-        addPatchSettingsRow(activity, panel, "New audiobook export",
-                "Choose the full book or only the chapters you want.", "▶",
+        addDashboardSection(activity, panel, "CREATE");
+        addDashboardAction(activity, panel, "Create audiobook", "Choose the full book or selected chapters before capture begins.", "＋",
                 () -> showExportStartOptions(activity));
-        addPatchSettingsDivider(activity, panel);
-        addPatchSettingsRow(activity, panel, "Choose chapters",
-                "Select individual chapters or an inclusive chapter range.", "☷",
+        addDashboardAction(activity, panel, "Choose chapters", "Select individual chapters or an inclusive range.", "☷",
                 () -> showChapterSelection(activity));
-        addPatchSettingsDivider(activity, panel);
-        addPatchSettingsRow(activity, panel, "Export progress",
-                "View the current job, resume it, or open the last M4B.", "◷",
-                () -> showExportStatus(activity));
 
-        android.widget.TextView diagnosticsSection = new android.widget.TextView(activity);
-        diagnosticsSection.setText("DIAGNOSTICS");
-        diagnosticsSection.setTextSize(11f);
-        diagnosticsSection.setLetterSpacing(0.08f);
-        diagnosticsSection.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
-        diagnosticsSection.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary,
-                android.graphics.Color.GRAY));
-        diagnosticsSection.setPadding(settingsDp(activity, 24), settingsDp(activity, 18),
-                settingsDp(activity, 24), settingsDp(activity, 8));
-        panel.addView(diagnosticsSection);
-        addPatchSettingsRow(activity, panel, "Audiobook export log",
-                "View or save logs from audiobook exports only.", "≡",
+        addDashboardSection(activity, panel, "MANAGE");
+        addDashboardAction(activity, panel, "Export progress", "Verify saved chapters, resume an interrupted export, or open the M4B.", "◷",
+                () -> showExportStatus(activity));
+        if (lastOutput != null && !lastOutput.isEmpty()) {
+            addDashboardAction(activity, panel, "Open last audiobook", "Open " + (title == null || title.isEmpty() ? "the completed M4B" : title), "♫",
+                    () -> openLastExport(activity));
+        }
+
+        addDashboardSection(activity, panel, "DIAGNOSTICS");
+        addDashboardAction(activity, panel, "Audiobook export log", "View recent events or save the complete .txt log to Downloads.", "≡",
                 () -> ExportLogStore.showLogDialog(activity));
 
         new AlertDialog.Builder(activity)
-                .setTitle("Patch settings")
-                .setView(panel)
-                .setNegativeButton("Done", null)
+                .setTitle("Audiobook Export")
+                .setView(scroll)
+                .setNegativeButton("Close", null)
                 .show();
+    }
+
+    private static void addDashboardSection(Activity activity, android.widget.LinearLayout parent, String label) {
+        android.widget.TextView heading = new android.widget.TextView(activity);
+        heading.setText(label);
+        heading.setTextSize(11f);
+        heading.setLetterSpacing(0.09f);
+        heading.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        heading.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary, android.graphics.Color.GRAY));
+        heading.setPadding(settingsDp(activity, 4), settingsDp(activity, 20), 0, settingsDp(activity, 7));
+        parent.addView(heading);
+    }
+
+    private static void addDashboardAction(Activity activity, android.widget.LinearLayout parent,
+            String titleText, String summaryText, String symbol, Runnable action) {
+        android.widget.LinearLayout row = new android.widget.LinearLayout(activity);
+        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(settingsDp(activity, 66));
+        row.setPadding(settingsDp(activity, 12), settingsDp(activity, 10), settingsDp(activity, 10), settingsDp(activity, 10));
+        row.setBackgroundResource(android.R.drawable.list_selector_background);
+        row.setClickable(true);
+        row.setFocusable(true);
+        android.widget.TextView icon = new android.widget.TextView(activity);
+        icon.setText(symbol);
+        icon.setTextSize(20f);
+        icon.setGravity(android.view.Gravity.CENTER);
+        icon.setTextColor(resolveThemeColor(activity, android.R.attr.colorAccent, 0xff80cbc4));
+        row.addView(icon, new android.widget.LinearLayout.LayoutParams(settingsDp(activity, 36), android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+        android.widget.LinearLayout labels = new android.widget.LinearLayout(activity);
+        labels.setOrientation(android.widget.LinearLayout.VERTICAL);
+        labels.setPadding(settingsDp(activity, 10), 0, settingsDp(activity, 6), 0);
+        android.widget.TextView title = new android.widget.TextView(activity);
+        title.setText(titleText);
+        title.setTextSize(15f);
+        title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        title.setTextColor(resolveThemeColor(activity, android.R.attr.textColorPrimary, android.graphics.Color.WHITE));
+        android.widget.TextView summary = new android.widget.TextView(activity);
+        summary.setText(summaryText);
+        summary.setTextSize(12f);
+        summary.setLineSpacing(settingsDp(activity, 1), 1f);
+        summary.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary, android.graphics.Color.LTGRAY));
+        labels.addView(title);
+        labels.addView(summary);
+        row.addView(labels, new android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.TextView chevron = new android.widget.TextView(activity);
+        chevron.setText("›");
+        chevron.setTextSize(24f);
+        chevron.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary, android.graphics.Color.LTGRAY));
+        row.addView(chevron);
+        row.setOnClickListener(v -> action.run());
+        parent.addView(row);
     }
 
     private static void addPatchSettingsRow(Activity activity, android.widget.LinearLayout parent,
