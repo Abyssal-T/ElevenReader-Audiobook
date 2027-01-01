@@ -1048,6 +1048,12 @@ public final class OfflineAudioExportBridge {
                 ^ (generation * 0x9e3779b9)) & 0x3fffffff);
         int previousJobId = preferences.getInt(PREF_UIDT_JOB_ID, -1);
         if (previousJobId == jobId && isUserInitiatedExportActive(context, preferences, jobId)) return;
+        if (previousJobId >= 0 && previousJobId != jobId
+                && isUserInitiatedExportActive(context, preferences, previousJobId)) {
+            ExportLogStore.recordEvent("uidt_export_schedule_blocked_active_job previous_id=" + previousJobId
+                    + " requested_id=" + jobId);
+            throw new IOException("Another audiobook export is already running. Resume or cancel it before starting a new export.");
+        }
         PersistableBundle extras = new PersistableBundle();
         extras.putString(UIDT_KEY_REQUEST_PATH, requestFile.getAbsolutePath());
         extras.putString(UIDT_KEY_WORK_NAME, workName);
@@ -1063,6 +1069,8 @@ public final class OfflineAudioExportBridge {
                 .remove(PREF_UIDT_ERROR)
                 .commit();
         if (!saved) throw new IOException("Could not persist the user-initiated export job.");
+        // Never cancel an active export to make room for a different request.
+        // A stale, inactive JobScheduler entry may be cleaned up safely.
         if (previousJobId >= 0 && previousJobId != jobId) scheduler.cancel(previousJobId);
         JobInfo info = UserInitiatedJobApi34.build(context, jobId, extras);
         int result = scheduler.schedule(info);
