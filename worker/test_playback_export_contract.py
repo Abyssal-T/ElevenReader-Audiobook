@@ -114,6 +114,16 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("if (assembleOnly && !missing.isEmpty())", export)
         self.assertIn("Object isolatedService = missing.isEmpty() ? null", export)
 
+    def test_discarded_selection_remains_available_for_assembly_and_management(self):
+        discard = method_body(self.bridge, "private static void discardPendingRequest(")
+        self.assertIn("PREF_LAST_CHECKPOINT_REQUEST", discard)
+        self.assertIn("PREF_LAST_CHECKPOINT_WORK_NAME", discard)
+        self.assertNotIn("request.delete()", discard)
+        assemble = method_body(self.bridge, "private static void assembleSavedAudio(")
+        self.assertIn("PREF_LAST_CHECKPOINT_REQUEST", assemble)
+        self.assertIn("PREF_LAST_CHECKPOINT_WORK_NAME", assemble)
+        manager = method_body(self.bridge, "private static void showSavedChapterManager(")
+        self.assertIn("PREF_LAST_CHECKPOINT_REQUEST", manager)
     def test_dashboard_exposes_cancel_assemble_change_selection_and_delete(self):
         dashboard = method_body(self.bridge, "private static void showExportChoices(")
         for label in ("Cancel generation", "Assemble saved chapters", "Change selection",
