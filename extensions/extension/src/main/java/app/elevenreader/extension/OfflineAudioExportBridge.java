@@ -84,8 +84,8 @@ public final class OfflineAudioExportBridge {
     private static volatile Object streamingServiceRef;
     private static final Map<String, CaptureState> ACTIVE_STREAM_CAPTURES =
             Collections.synchronizedMap(new HashMap<>());
-    private static final java.util.concurrent.atomic.AtomicInteger CAPTURE_HOOK_DIAGNOSTICS =
-            new java.util.concurrent.atomic.AtomicInteger();
+    private static final Set<String> CAPTURE_HOOK_DIAGNOSTICS =
+            Collections.synchronizedSet(new HashSet<>());
     private static volatile WeakReference<Activity> activityReference = new WeakReference<>(null);
     private static volatile boolean lifecycleCallbacksRegistered;
     private static volatile boolean autoExportPending;
@@ -297,9 +297,11 @@ public final class OfflineAudioExportBridge {
     }
 
     private static void recordCaptureHookDiagnostic(String event) {
-        // The normal player emits many chunks. Keep diagnostics bounded while
-        // making the first hook/session handoff failures observable.
-        if (CAPTURE_HOOK_DIAGNOSTICS.getAndIncrement() < 20) {
+        // Deduplicate by event kind, not by total callback count: normal playback
+        // may emit many "hook seen" events before a later tag/payload diagnostic.
+        int separator = event == null ? -1 : event.indexOf(' ');
+        String key = separator < 0 ? event : event.substring(0, separator);
+        if (key != null && CAPTURE_HOOK_DIAGNOSTICS.add(key)) {
             CrashLogProvider.recordEvent(event);
         }
     }
