@@ -6,12 +6,14 @@ Target: ElevenReader 1.7.42 (version code 1796682227), package `io.elevenlabs.re
 
 - Player Download and Retry actions route to the patch-owned exporter; Cancel cancels the patch-owned worker.
 - Settings entry and chapter selection/range UI.
-- Persistent request JSON stored outside WorkManager's size-limited input data.
-- Unique WorkManager foreground job with progress, approximate ETA, retry, cancellation, and resume.
+- Persistent request JSON stored in app-private storage, outside Android job input-size limits.
+- Android user-initiated data-transfer job with progress, approximate ETA, retry, cancellation, and resume.
 - Hilt service reacquisition for process recreation.
 - Bounded 40,000-character normal-playback WSS windows for long books and chapters, with continuation from the actual captured alignment boundary.
 - Isolated clone of ElevenReader's normal `ReadsStreamingService`; no Media3 player is attached and soundscape is suppressed.
 - WSS enriched-audio hook captures audio and character alignment for tagged export sessions only.
+- Missing-alignment events are rejected rather than silently saved; diagnostics now record safe audio-format, moderation, and speaker-shape metadata without logging audio content.
+- Terminal FAILED/PAUSED/COMPLETED worker states take precedence over stale heartbeat/scheduler signals in the progress dashboard.
 - Sequential range streaming, MP3 frame-aware chapter reconstruction, atomic chapter checkpoints, and SHA-256 verification.
 - M4B assembly with chapter navigation, metadata, cover art, and verified Downloads publication.
 - Idempotent MediaStore publication receipts recover completed outputs after process death and discard incomplete copies.
@@ -26,6 +28,8 @@ Target: ElevenReader 1.7.42 (version code 1796682227), package `io.elevenlabs.re
 
 ## Remaining validation
 
-CI bundle build and automated tests passed on release v0.1.63. That proves compilation and automated regression coverage, not end-to-end behavior inside ElevenReader.
+Latest published baseline before the current diagnostic/status hardening was v0.1.97. CI must pass again for the current source revision. Automated tests and bundle verification prove compilation and covered regression contracts, not end-to-end behavior inside ElevenReader.
 
-Physical validation is still required on the Samsung Galaxy S23 Ultra. Confirm that the 1.7.42 WSS hook fires for the cloned service; capture is silent and does not change visible playback; first, middle, and last chapter alignment is correct; process-death resume works; and the final M4B opens and plays. Do not describe those runtime checks as passed until performed.
+Current runtime blocker: a non-empty audio String (observed length 560) arrived in an EnrichedAudioChunk with null alignment. The exporter correctly fails closed rather than guessing text timing. The next device run must capture the new safe diagnostics (moderatedText, speakers shape, Base64-decoded byte count, and audio signature) so the missing-alignment event can be traced to its actual stream semantics. Do not silently drop or misalign this audio.
+
+Physical validation is still required on the Samsung Galaxy S23 Ultra. Confirm that the 1.7.42 WSS hook fires for the cloned service; capture is silent and does not change visible playback; first, middle, and last chapter alignment is correct; process-death resume works; cancellation and resume are reliable; and the final M4B opens and plays. Do not describe those runtime checks as passed until performed.
