@@ -178,9 +178,7 @@ public final class OfflineAudioExportBridge {
         if (collector == null || enrichedChunk == null) return;
         CaptureState state = null;
         try {
-            Field ownerField = findField(collector.getClass(), "this$0");
-            ownerField.setAccessible(true);
-            Object session = ownerField.get(collector);
+            Object session = findOwningStreamingSession(collector);
             if (session == null) {
                 recordCaptureHookDiagnostic("normal_playback_chunk_session_missing");
                 return;
@@ -272,6 +270,30 @@ public final class OfflineAudioExportBridge {
                     + failure.getClass().getSimpleName());
             Log.e("ElevenReaderExport", "Could not persist normal playback audio chunk", failure);
         }
+    }
+
+    private static Object findOwningStreamingSession(Object collector) throws ReflectiveOperationException {
+        Object current = collector;
+        // WssStreamingSession$1$4 is nested inside an intermediate synthetic
+        // class on some compiler builds. Walk the synthetic outer chain instead
+        // of assuming collector.this$0 is the actual session.
+        for (int depth = 0; depth < 6 && current != null; depth++) {
+            if ("io.elevenlabs.data.services.WssStreamingSession".equals(
+                    current.getClass().getName())) {
+                return current;
+            }
+            Field outerField;
+            try {
+                outerField = findField(current.getClass(), "this$0");
+            } catch (NoSuchFieldException noOuter) {
+                return null;
+            }
+            outerField.setAccessible(true);
+            Object outer = outerField.get(current);
+            if (outer == current) return null;
+            current = outer;
+        }
+        return null;
     }
 
     private static void recordCaptureHookDiagnostic(String event) {
