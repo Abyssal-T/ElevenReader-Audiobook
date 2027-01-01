@@ -26,6 +26,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         extension = root / "extensions/extension/src/main/java/app/elevenreader/extension"
         cls.bridge = (extension / "OfflineAudioExportBridge.java").read_text(encoding="utf-8")
+        cls.crash = (extension / "CrashLogProvider.java").read_text(encoding="utf-8")
         cls.patch = (root / "patches/src/main/kotlin/app/elevenreader/patches/OfflineAudioExportPatch.kt").read_text(encoding="utf-8")
         cls.assembler = (extension / "M4bAssembler.java").read_text(encoding="utf-8")
 
@@ -234,6 +235,15 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("earlier request", recovery)
         self.assertIn("clearInflightPublication(context, inflightId)", recovery)
         self.assertIn("isMediaStorePublished(context, uri)", recovery)
+
+    def test_diagnostic_copy_and_clear_operate_on_complete_log_history(self):
+        self.assertIn('setPositiveButton("Copy full .txt"', self.crash)
+        self.assertIn("readCompleteLogHistory()", self.crash)
+        self.assertIn("copyCompleteLogHistory(output)", self.crash)
+        self.assertIn("private static boolean clearAllLogs()", self.crash)
+        self.assertIn("process.destroy()", self.crash)
+        self.assertIn("startLogcatCapture()", self.crash)
+        self.assertIn("visible.setLength(0)", self.crash)
 
     def test_legacy_workmanager_worker_is_not_packaged_or_scheduled(self):
         root = Path(__file__).resolve().parents[1]
