@@ -159,6 +159,20 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("RETRY_DOWNLOAD", body)
         self.assertIn("CANCEL_DOWNLOAD", body)
 
+    def test_voice_id_uri_query_callsite_is_replaced_by_a_hierarchical_guard(self):
+        patch = method_body(self.patch, "val streamingUriMethod = StreamingApiVoiceIdUriFingerprint.method")
+        self.assertIn('"safeGetQueryParameter"', patch)
+        self.assertIn("val guardedCallIndex = uriQueryCallIndex", patch)
+        self.assertNotIn("normalizeStreamingUriArgument", patch)
+        self.assertIn("Opcode.INVOKE_STATIC", patch)
+        guard = method_body((Path(__file__).resolve().parents[1] /
+            "extensions/extension/src/main/java/app/elevenreader/extension/CrashLogProvider.java").read_text(encoding="utf-8"),
+            "public static String safeGetQueryParameter(")
+        self.assertIn("uri.isHierarchical()", guard)
+        self.assertLess(guard.index("if (!hierarchical)"), guard.index("uri.getQueryParameter(key)"))
+        self.assertIn("streaming_uri_query_guard invoked", guard)
+        self.assertIn("streaming_uri_query_skipped reason=opaque_uri", guard)
+
     def test_normal_playback_stream_is_the_audio_source(self):
         self.assertIn("WssStreamingSessionChunkEmitFingerprint", self.patch)
         self.assertIn("captureEnrichedAudioChunk", self.patch)
