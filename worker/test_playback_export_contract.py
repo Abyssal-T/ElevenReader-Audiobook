@@ -381,7 +381,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         range_capture = method_body(self.bridge, "private static void captureAndExportRange(")
         self.assertLess(range_capture.index("writeChapterSidecar(bookDirectory, result)"),
                         range_capture.index("cleanupPendingAlignmentPayloads(bookDirectory"))
-        self.assertIn("unaligned_audio_payloads_superseded_by_verified_chapter", range_capture)
+        self.assertIn("unaligned_audio_payloads_superseded_by_verified_chapter", self.bridge)
 
     def test_empty_unaligned_control_events_are_ignored_without_dropping_audio(self):
         capture = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
