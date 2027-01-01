@@ -1464,6 +1464,7 @@ public final class OfflineAudioExportBridge {
         ExportLogStore.recordEvent("m4b_export_request_loaded selected=" + selected.size()
                 + " total=" + chapters.length()
                 + " key=" + safeLogValue(request.optString("selectionKey", "all")));
+        reportExportStage(progressListener, "Reading export request and selected chapters");
         File outputDirectory = new File(context.getFilesDir(), "elevenreader-exports");
         String wsBase = request.optString("wsBase", "");
         String expressiveness = request.optString("expressiveness", null);
@@ -1479,19 +1480,22 @@ public final class OfflineAudioExportBridge {
                 progressListener, cancelSignal, selection, assembleOnly,
                 request.optString("checkpointSelectionKey", request.optString("selectionKey", "all")));
         if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
+        reportExportStage(progressListener, "Chapter audio ready; preparing M4B assembly");
         String selectionKey = request.optString("selectionKey", "all");
         String outputBase = safeBookName(title) + "-" + safeBookName(readId) + "-"
                 + safeBookName(voiceId) + "-" + safeBookName(selectionKey);
         File m4b = new File(outputDirectory, outputBase + ".m4b");
+        reportExportStage(progressListener, "Assembling chapter audio and writing M4B chapter navigation");
         M4bAssembler.assemble(context, chapterDirectory, m4b, new M4bAssembler.StageListener() {
             @Override public void onStage(String stage) {
-                if (progressListener != null) progressListener.onStage(stage);
+                reportExportStage(progressListener, stage);
             }
             @Override public void onProgress(int percent) {
                 if (progressListener != null) progressListener.onAssemblyProgress(percent);
             }
         }, cancelSignal == null ? () -> false : cancelSignal::get);
         if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
+        reportExportStage(progressListener, "Saving completed M4B to Downloads/ElevenReader");
         Uri downloadsUri = copyToDownloads(context, m4b,
                 cancelSignal == null ? new AtomicBoolean(false) : cancelSignal, requestId,
                 (copied, total) -> {
@@ -3024,6 +3028,9 @@ public final class OfflineAudioExportBridge {
         if (!outputDirectory.isDirectory() && !outputDirectory.mkdirs()) {
             throw new IOException("Could not create export directory.");
         }
+        reportExportStage(progressListener, assembleOnly
+                ? "Checking saved chapter checkpoints"
+                : "Preparing selected chapter list");
 
         List<ChapterRow> allRows = new ArrayList<>(chapters.length());
         Set<Integer> indices = new HashSet<>();
@@ -3119,6 +3126,11 @@ public final class OfflineAudioExportBridge {
                 else missing.add(row);
             }
         }
+        ExportLogStore.recordEvent("chapter_checkpoint_scan_complete verified=" + completed.size()
+                + " missing=" + missing.size() + " selected=" + rows.size()
+                + " assembleOnly=" + assembleOnly);
+        reportExportStage(progressListener, "Verified " + completed.size() + " of "
+                + rows.size() + " selected chapter checkpoints");
         if (progressListener != null) progressListener.onProgress(completed.size(), rows.size());
 
         if (assembleOnly && !missing.isEmpty()) {
@@ -3126,6 +3138,7 @@ public final class OfflineAudioExportBridge {
                     + missing.size() + " selected chapter(s) are not saved; your saved audio has not been changed.");
         }
         if (!missing.isEmpty()) {
+            reportExportStage(progressListener, "Generating audio for " + missing.size() + " chapters");
             if (wsBase == null || wsBase.trim().isEmpty()) {
                 throw new IOException("Saved audio is incomplete. Play the book once before generating missing chapters.");
             }
