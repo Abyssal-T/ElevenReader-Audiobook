@@ -116,7 +116,8 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
     def test_saved_audio_can_be_assembled_without_a_live_stream(self):
         run = method_body(self.bridge, "private static Uri runExportRequestInternal(")
         self.assertIn('request.optBoolean("assembleOnly", false)', run)
-        self.assertIn("selection, assembleOnly", run)
+        self.assertIn("selection, assembleOnly,", run)
+        self.assertIn('request.optString("checkpointSelectionKey", request.optString("selectionKey", "all"))', run)
         export = method_body(self.bridge, "private static File exportPlaybackBook(")
         self.assertIn("if (assembleOnly && !missing.isEmpty())", export)
         self.assertIn("Object isolatedService = missing.isEmpty() ? null", export)
@@ -127,14 +128,13 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("PREF_LAST_CHECKPOINT_WORK_NAME", discard)
         self.assertNotIn("request.delete()", discard)
         assemble = method_body(self.bridge, "private static void assembleSavedAudio(")
-        self.assertIn("PREF_LAST_CHECKPOINT_REQUEST", assemble)
-        self.assertIn("PREF_LAST_CHECKPOINT_WORK_NAME", assemble)
+        self.assertIn("showSavedChapterManager(activity)", assemble)
         manager = method_body(self.bridge, "private static void showSavedChapterManager(")
         self.assertIn("PREF_LAST_CHECKPOINT_REQUEST", manager)
     def test_saved_selection_resume_assembly_and_deletion_are_serialized(self):
-        assemble = method_body(self.bridge, "private static void assembleSavedAudio(")
-        self.assertIn("PREF_LAST_CHECKPOINT_REQUEST", assemble)
-        self.assertIn("PREF_LAST_CHECKPOINT_WORK_NAME", assemble)
+        assemble = method_body(self.bridge, "private static void startSavedAudioAssembly(")
+        self.assertIn("checkpointSelectionKey", assemble)
+        self.assertIn("selectedChapterIndices", assemble)
         self.assertIn("putBoolean(PREF_PENDING, true)", assemble)
         resume = method_body(self.bridge, "private static void resumePendingExport(")
         self.assertIn("PREF_LAST_CHECKPOINT_REQUEST", resume)
@@ -160,7 +160,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("discardPendingRequest(activity)", self.bridge)
         self.assertIn("deleteSavedCheckpoints(activity)", self.bridge)
 
-    def test_uidt_system_stop_does_not_become_user_cancel(self):
+    def test_saved_chapter_subset_assembly_reindexes_verified_checkpoints(self):\n        manager = method_body(self.bridge, "private static void showSavedChapterManager(")\n        self.assertIn("CHOICE_MODE_MULTIPLE", manager)\n        self.assertIn("Assemble selected", manager)\n        self.assertIn("selected.add(chapterIndices.get(i))", manager)\n        start = method_body(self.bridge, "private static void startSavedAudioAssembly(")\n        self.assertIn("checkpointSelectionKey", start)\n        self.assertIn("selectedChapterIndices", start)\n        export = method_body(self.bridge, "private static File exportPlaybackBook(")\n        self.assertIn("row.sourceIndex", export)\n        self.assertIn("sourceBookDirectory", export)\n        self.assertIn("new ChapterResult(row.index, row.title, target", export)\n        self.assertIn("if (!assembleOnly && streamingServiceRef == null)", export)\n    def test_uidt_system_stop_does_not_become_user_cancel(self):
         service_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
         service = service_path.read_text(encoding="utf-8")
         stopped = method_body(service, "public boolean onStopJob(")
