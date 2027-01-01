@@ -358,6 +358,37 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn('if (!terminalState && freshHeartbeat)', status)
         self.assertIn('else if (!terminalState && active)', status)
 
+    def test_nonempty_unaligned_audio_is_preserved_and_retried_at_exact_offset(self):
+        capture = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
+        self.assertIn("persistPendingUnalignedChunk(", capture)
+        self.assertIn("new UnalignedAudioChunkException(offset, audioHash, audioLength)", capture)
+        persist = method_body(self.bridge, "private static String persistPendingUnalignedChunk(")
+        for token in ("pending-unaligned", "audioSha256", "MAX_PENDING_ALIGNMENT_BYTES",
+                      "no audio was discarded", "output.getFD().sync()"):
+            self.assertIn(token, persist + self.bridge)
+        range_capture = method_body(self.bridge, "private static void captureAndExportRange(")
+        self.assertIn("MAX_ALIGNMENT_RETRIES_PER_OFFSET", range_capture)
+        self.assertIn("sessionStart = unaligned.offset", range_capture)
+        self.assertIn("playback_alignment_retry", range_capture)
+        self.assertIn("unaligned audio was preserved privately", range_capture)
+
+    def test_pending_audio_is_resolved_only_by_matching_aligned_audio_or_verified_chapter(self):
+        capture = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
+        self.assertIn("resolvePendingUnalignedPayload(state.pendingDirectory, position, audio)", capture)
+        resolver = method_body(self.bridge, "private static void resolvePendingUnalignedPayload(")
+        self.assertIn('sha256(audio.getBytes(java.nio.charset.StandardCharsets.UTF_8))', resolver)
+        self.assertIn('offset + "-" + hash.substring(0, 16) + ".json"', resolver)
+        range_capture = method_body(self.bridge, "private static void captureAndExportRange(")
+        self.assertLess(range_capture.index("writeChapterSidecar(bookDirectory, result)"),
+                        range_capture.index("cleanupPendingAlignmentPayloads(bookDirectory"))
+        self.assertIn("unaligned_audio_payloads_superseded_by_verified_chapter", range_capture)
+
+    def test_empty_unaligned_control_events_are_ignored_without_dropping_audio(self):
+        capture = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
+        self.assertIn("normal_playback_empty_control_chunk_ignored", capture)
+        self.assertIn("if (audioValue == null || (audioValue instanceof String", capture)
+        self.assertIn("if (audioValue instanceof String)", capture)
+
     def test_capture_failure_preserves_the_underlying_chunk_error(self):
         capture = method_body(self.bridge, "private static void captureAndExportRange(")
         self.assertIn('String detail = captureFailure.getMessage()', capture)
