@@ -279,7 +279,13 @@ public final class CrashLogProvider {
             try { process.destroy(); } catch (Throwable ignored) {}
         }
         if (capture != null && capture != Thread.currentThread()) {
-            try { capture.join(750L); } catch (InterruptedException interrupted) {
+            try {
+                capture.join(1500L);
+                if (capture.isAlive() && process != null) {
+                    try { process.destroyForcibly(); } catch (Throwable ignored) {}
+                    capture.join(1000L);
+                }
+            } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             }
         }
