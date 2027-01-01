@@ -874,11 +874,15 @@ public final class OfflineAudioExportBridge {
             Uri uri = rawUri instanceof Uri ? (Uri) rawUri : Uri.parse(String.valueOf(rawUri));
             if (!uri.isHierarchical()) return;
             String scheme = uri.getScheme();
-            String authority = uri.getEncodedAuthority();
-            if (scheme == null || authority == null || authority.isEmpty()) return;
+            String host = uri.getHost();
+            if (scheme == null || host == null || host.isEmpty()) return;
             String normalizedScheme = scheme.toLowerCase(Locale.ROOT);
             if (!"ws".equals(normalizedScheme) && !"wss".equals(normalizedScheme)
                     && !"http".equals(normalizedScheme) && !"https".equals(normalizedScheme)) return;
+            // Rebuild authority from host + port; never persist user-info credentials.
+            String authority = host.indexOf(':') >= 0 && !host.startsWith("[")
+                    ? "[" + host + "]" : host;
+            if (uri.getPort() >= 0) authority += ":" + uri.getPort();
             String wsBase = normalizedScheme + "://" + authority;
             String expressiveness = uri.getQueryParameter("expressiveness");
             Activity activity = getCurrentActivity();
@@ -2370,6 +2374,9 @@ public final class OfflineAudioExportBridge {
         }
         requireSafeSegment(readId, "readId");
         requireSafeSegment(voiceId, "voiceId");
+        if (wsBase == null || wsBase.trim().isEmpty()) {
+            throw new IOException("Please play the book once first, then retry the export.");
+        }
         if (chapters == null || chapters.length() < 1 || chapters.length() > MAX_CHAPTERS) {
             throw new IOException("Invalid chapter list.");
         }
