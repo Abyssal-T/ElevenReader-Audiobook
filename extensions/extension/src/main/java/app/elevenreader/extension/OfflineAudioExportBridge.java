@@ -2389,6 +2389,8 @@ public final class OfflineAudioExportBridge {
             List<File> validSidecars = new ArrayList<>();
             List<File> audioFiles = new ArrayList<>();
             List<Integer> chapterIndices = new ArrayList<>();
+            Set<Integer> mappedChapterIndices = new HashSet<>();
+            JSONArray requestChapters = request.optJSONArray("chapters");
             List<String> labels = new ArrayList<>();
             if (sidecars != null) {
                 Arrays.sort(sidecars, Comparator.comparing(File::getName));
@@ -2406,9 +2408,13 @@ public final class OfflineAudioExportBridge {
                         String title = json.optString("title", "Chapter " + (index + 1));
                         validSidecars.add(sidecar);
                         audioFiles.add(audio);
-                        chapterIndices.add(index);
+                        int sourceChapterIndex = resolveSavedChapterSourceIndex(
+                                requestChapters, index, title, mappedChapterIndices);
+                        if (sourceChapterIndex < 0) continue;
+                        mappedChapterIndices.add(sourceChapterIndex);
+                        chapterIndices.add(sourceChapterIndex);
                         labels.add(String.format(Locale.ROOT, "%04d  %s  ·  %s",
-                                index + 1, title, android.text.format.Formatter.formatFileSize(activity, bytes)));
+                                sourceChapterIndex + 1, title, android.text.format.Formatter.formatFileSize(activity, bytes)));
                     } catch (Throwable ignored) {}
                 }
             }
@@ -3679,6 +3685,24 @@ public final class OfflineAudioExportBridge {
         moveReplacing(temporary, target);
     }
 
+    private static int resolveSavedChapterSourceIndex(JSONArray chapters, int checkpointIndex,
+            String checkpointTitle, Set<Integer> alreadyMapped) {
+        if (chapters == null || checkpointTitle == null) return -1;
+        if (checkpointIndex >= 0 && checkpointIndex < chapters.length()
+                && !alreadyMapped.contains(checkpointIndex)) {
+            JSONObject candidate = chapters.optJSONObject(checkpointIndex);
+            if (candidate != null && checkpointTitle.equals(candidate.optString("title", ""))) {
+                return checkpointIndex;
+            }
+        }
+        for (int i = 0; i < chapters.length(); i++) {
+            if (alreadyMapped.contains(i)) continue;
+            JSONObject candidate = chapters.optJSONObject(i);
+            if (candidate != null && checkpointTitle.equals(candidate.optString("title", ""))) return i;
+        }
+        return -1;
+    }
+
     private static ChapterResult verifyChapterSidecar(File directory, ChapterRow row) throws IOException {
         File sidecar = chapterSidecarFile(directory, row.index);
         if (!sidecar.isFile()) return null;
@@ -3700,8 +3724,35 @@ public final class OfflineAudioExportBridge {
                     || !file.isFile() || file.length() != bytes || !digest.equals(sha256(file))) return null;
             return new ChapterResult(index, title, file, bytes, chunks, digest, durationMs);
         } catch (JSONException | RuntimeException failure) {
-            return null;
+            // Older partial-selection checkpoints may use compact selection indices.
+            // The manager maps those checkpoints back to the source chapter by title;
+            // assembly performs the same title-based recovery below.
         }
+        File[] candidates = directory.listFiles((parent, name) ->
+                name.matches("chapter-[0-9]{5}\\.meta\\.json"));
+        if (candidates == null) return null;
+        Arrays.sort(candidates, Comparator.comparing(File::getName));
+        for (File candidate : candidates) {
+            try {
+                JSONObject json = new JSONObject(readUtf8(candidate));
+                if (!row.title.equals(json.optString("title", ""))) continue;
+                String fileName = json.getString("fileName");
+                long bytes = json.getLong("bytes");
+                int chunks = json.getInt("chunkCount");
+                String digest = json.getString("sha256").toLowerCase(Locale.ROOT);
+                long durationMs = json.getLong("durationMs");
+                File file = new File(directory, fileName);
+                if (fileName.equals(file.getName()) && bytes > 0 && chunks > 0 && durationMs > 0
+                        && digest.matches("[0-9a-f]{64}") && file.isFile() && file.length() == bytes
+                        && digest.equals(sha256(file))
+                        && file.getCanonicalFile().toPath().startsWith(directory.getCanonicalFile().toPath())) {
+                    return new ChapterResult(json.getInt("index"), row.title, file, bytes, chunks, digest, durationMs);
+                }
+            } catch (JSONException | RuntimeException ignored) {
+                // Continue looking for a matching durable sidecar.
+            }
+        }
+        return null;
     }
 
     private static void writeManifest(
