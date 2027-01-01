@@ -323,7 +323,13 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("clearInflightPublication(context, inflightId)", recovery)
         self.assertIn("isMediaStorePublished(context, uri)", recovery)
 
-    def test_export_diagnostics_preserve_wrapped_capture_failure_causes(self):\n        self.assertIn("Throwable cause = failure", self.export_log)\n        self.assertIn("cause.getCause()", self.export_log)\n        self.assertIn("causeDepth < 5", self.export_log)\n        self.assertIn("Caused by:", self.export_log)\n    def test_diagnostic_copy_and_clear_operate_on_complete_log_history(self):
+    def test_export_diagnostics_preserve_wrapped_capture_failure_causes(self):
+        self.assertIn("Throwable cause = failure", self.export_log)
+        self.assertIn("cause.getCause()", self.export_log)
+        self.assertIn("causeDepth < 5", self.export_log)
+        self.assertIn("Caused by:", self.export_log)
+
+    def test_diagnostic_copy_and_clear_operate_on_complete_log_history(self):
         self.assertIn('setPositiveButton("Copy full .txt"', self.crash)
         self.assertIn("readCompleteLogHistory()", self.crash)
         self.assertIn("copyCompleteLogHistory(output)", self.crash)
