@@ -27,6 +27,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         extension = root / "extensions/extension/src/main/java/app/elevenreader/extension"
         cls.bridge = (extension / "OfflineAudioExportBridge.java").read_text(encoding="utf-8")
         cls.crash = (extension / "CrashLogProvider.java").read_text(encoding="utf-8")
+        cls.export_log = (extension / "ExportLogStore.java").read_text(encoding="utf-8")
         cls.patch = (root / "patches/src/main/kotlin/app/elevenreader/patches/OfflineAudioExportPatch.kt").read_text(encoding="utf-8")
         cls.assembler = (extension / "M4bAssembler.java").read_text(encoding="utf-8")
 
@@ -322,7 +323,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("clearInflightPublication(context, inflightId)", recovery)
         self.assertIn("isMediaStorePublished(context, uri)", recovery)
 
-    def test_diagnostic_copy_and_clear_operate_on_complete_log_history(self):
+    def test_export_diagnostics_preserve_wrapped_capture_failure_causes(self):\n        self.assertIn("Throwable cause = failure", self.export_log)\n        self.assertIn("cause.getCause()", self.export_log)\n        self.assertIn("causeDepth < 5", self.export_log)\n        self.assertIn("Caused by:", self.export_log)\n    def test_diagnostic_copy_and_clear_operate_on_complete_log_history(self):
         self.assertIn('setPositiveButton("Copy full .txt"', self.crash)
         self.assertIn("readCompleteLogHistory()", self.crash)
         self.assertIn("copyCompleteLogHistory(output)", self.crash)
