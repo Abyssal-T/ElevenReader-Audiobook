@@ -784,6 +784,18 @@ public final class OfflineAudioExportBridge {
                             "The audiobook export is already queued or running.", Toast.LENGTH_SHORT).show());
                     return;
                 }
+                // Resume means continue generation, not remain in assemble-only mode.
+                JSONObject resumeRequest = new JSONObject(readUtf8(new File(requestPath)));
+                if (resumeRequest.optBoolean("assembleOnly", false)) {
+                    resumeRequest.put("assembleOnly", false);
+                    File resumeFile = new File(requestPath);
+                    File temporary = new File(resumeFile.getParentFile(), resumeFile.getName() + ".tmp");
+                    try (FileOutputStream output = new FileOutputStream(temporary)) {
+                        output.write(resumeRequest.toString().getBytes("UTF-8"));
+                        output.getFD().sync();
+                    }
+                    moveReplacing(temporary, resumeFile);
+                }
                 preferences.edit().putBoolean(PREF_PAUSED, false)
                         .putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
                         .putInt(PREF_UIDT_GENERATION,
@@ -1482,6 +1494,16 @@ public final class OfflineAudioExportBridge {
         addDashboardSection(activity, panel, "MANAGE");
         addDashboardAction(activity, panel, "Export progress", "Verify saved chapters, resume an interrupted export, or open the M4B.", "◷",
                 () -> showExportStatus(activity));
+        if (pending) {
+            addDashboardAction(activity, panel, "Cancel generation", "Stop the active job and keep every verified chapter checkpoint.", "Ⅱ",
+                    () -> cancelExport(activity));
+            addDashboardAction(activity, panel, "Assemble saved chapters", "Build one M4B from verified saved audio without generating it again.", "♫",
+                    () -> assembleSavedAudio(activity));
+            addDashboardAction(activity, panel, "Change selection", "Discard the current request but keep completed chapter audio.", "↻",
+                    () -> discardPendingRequest(activity));
+            addDashboardAction(activity, panel, "Delete saved chapter audio", "Permanently delete the checkpoints for this selection.", "⌫",
+                    () -> deleteSavedCheckpoints(activity));
+        }
         if (lastOutput != null && !lastOutput.isEmpty()) {
             addDashboardAction(activity, panel, "Open last audiobook", "Open " + (title == null || title.isEmpty() ? "the completed M4B" : title), "♫",
                     () -> openLastExport(activity));
@@ -1813,7 +1835,121 @@ public final class OfflineAudioExportBridge {
     }
 
     /** Hash verification is performed off the UI thread; large books may contain many gigabytes. */
-        private static void openLastExport(Activity activity) {
+        private static void assembleSavedAudio(Activity activity) {
+        if (activity == null || activity.isFinishing()) return;
+        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
+        String workName = preferences.getString(PREF_WORK_NAME, null);
+        if (requestPath == null || workName == null || !new File(requestPath).isFile()) {
+            Toast.makeText(activity, "There is no saved export selection to assemble.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (isUserInitiatedExportActive(activity.getApplicationContext(), preferences,
+                preferences.getInt(PREF_UIDT_JOB_ID, -1))) {
+            Toast.makeText(activity, "Cancel or wait for the current generation before assembling saved audio.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            File requestFile = new File(requestPath);
+            JSONObject request = new JSONObject(readUtf8(requestFile));
+            request.put("assembleOnly", true);
+            File temporary = new File(requestFile.getParentFile(), requestFile.getName() + ".tmp");
+            try (FileOutputStream output = new FileOutputStream(temporary)) {
+                output.write(request.toString().getBytes("UTF-8"));
+                output.getFD().sync();
+            }
+            moveReplacing(temporary, requestFile);
+            preferences.edit().putBoolean(PREF_PAUSED, false)
+                    .putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
+                    .putInt(PREF_UIDT_GENERATION, preferences.getInt(PREF_UIDT_GENERATION, 0) + 1)
+                    .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).commit();
+            enqueueExportWork(activity.getApplicationContext(), requestFile, workName, true);
+            ExportLogStore.recordEvent("saved_audio_assembly_requested request=" + requestFile.getName());
+            Toast.makeText(activity, "Assembling verified saved chapters into one M4B. No audio will be regenerated.", Toast.LENGTH_LONG).show();
+        } catch (Throwable failure) {
+            ExportLogStore.recordException("Could not start saved-audio assembly", failure);
+            new AlertDialog.Builder(activity).setTitle("Could not assemble saved audio")
+                    .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
+                    .setPositiveButton("OK", null).show();
+        }
+    }
+
+    private static void discardPendingRequest(Activity activity) {
+        if (activity == null || activity.isFinishing()) return;
+        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
+        if (requestPath == null) {
+            Toast.makeText(activity, "There is no active selection to discard.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(activity).setTitle("Change audiobook selection?")
+                .setMessage("This stops the current request and removes its saved selection. Verified chapter audio is kept, so you can choose a different selection without losing completed work.")
+                .setPositiveButton("Discard selection", (dialog, which) -> {
+                    cancelUserInitiatedExport(activity.getApplicationContext());
+                    File request = new File(requestPath);
+                    if (request.isFile()) request.delete();
+                    clearPendingExport(activity.getApplicationContext());
+                    preferences.edit().putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
+                            .putBoolean(PREF_UIDT_RUNNING, false)
+                            .putString(PREF_UIDT_STATE, "IDLE")
+                            .putString(PREF_UIDT_STAGE, "Selection discarded; saved chapter audio was kept.")
+                            .remove(PREF_UIDT_ERROR).commit();
+                    ExportLogStore.recordEvent("export_selection_discarded_saved_audio_preserved");
+                    Toast.makeText(activity, "Selection cleared. Your verified chapter audio was kept.", Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton("Keep selection", null).show();
+    }
+
+    private static void deleteSavedCheckpoints(Activity activity) {
+        if (activity == null || activity.isFinishing()) return;
+        SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
+        if (requestPath == null || !new File(requestPath).isFile()) {
+            Toast.makeText(activity, "No saved selection is available to delete.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(activity).setTitle("Delete saved chapter audio?")
+                .setMessage("This permanently deletes the verified chapter audio for the current selection. It does not delete any M4B already saved in Downloads.")
+                .setPositiveButton("Delete saved audio", (dialog, which) -> {
+                    try {
+                        cancelUserInitiatedExport(activity.getApplicationContext());
+                        File requestFile = new File(requestPath).getCanonicalFile();
+                        File requestRoot = new File(activity.getFilesDir(), "elevenreader-export-requests").getCanonicalFile();
+                        if (!requestFile.toPath().startsWith(requestRoot.toPath())) {
+                            throw new IOException("The saved request is outside the exporter request directory.");
+                        }
+                        JSONObject request = new JSONObject(readUtf8(requestFile));
+                        String readId = request.getString("readId");
+                        String voiceId = request.getString("voiceId");
+                        String key = request.optString("selectionKey", "all");
+                        String suffix = "all".equals(key) ? "" : "-sel-" + safeBookName(key);
+                        File root = new File(activity.getFilesDir(), "elevenreader-exports").getCanonicalFile();
+                        File book = new File(root, safeBookName(readId) + "-" + safeBookName(voiceId)
+                                + "-playback" + suffix).getCanonicalFile();
+                        if (!book.toPath().startsWith(root.toPath())) {
+                            throw new IOException("The checkpoint directory is outside the exporter storage directory.");
+                        }
+                        deleteDirectoryTree(book);
+                        requestFile.delete();
+                        clearPendingExport(activity.getApplicationContext());
+                        preferences.edit().putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
+                                .putBoolean(PREF_UIDT_RUNNING, false)
+                                .putString(PREF_UIDT_STATE, "IDLE")
+                                .putString(PREF_UIDT_STAGE, "Saved chapter audio deleted.")
+                                .remove(PREF_UIDT_ERROR).commit();
+                        ExportLogStore.recordEvent("saved_chapter_checkpoints_deleted selection=" + safeLogValue(key));
+                        Toast.makeText(activity, "Saved chapter audio deleted. Existing Downloads M4Bs were not changed.", Toast.LENGTH_LONG).show();
+                    } catch (Throwable failure) {
+                        ExportLogStore.recordException("Could not delete saved chapter audio", failure);
+                        new AlertDialog.Builder(activity).setTitle("Could not delete saved audio")
+                                .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
+                                .setPositiveButton("OK", null).show();
+                    }
+                })
+                .setNegativeButton("Keep saved audio", null).show();
+    }
+
+    private static void openLastExport(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String value = preferences.getString(PREF_LAST_OUTPUT_URI, null);
