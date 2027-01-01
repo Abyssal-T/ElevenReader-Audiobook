@@ -208,14 +208,29 @@ public final class OfflineAudioExportBridge {
 
             synchronized (state) {
                 if (state.failure != null || state.nextPosition >= state.endPosition) return;
+                Object audioValue = invokeNoArg(enrichedChunk, "getAudio");
+                boolean finalChunk = Boolean.TRUE.equals(invokeNoArg(enrichedChunk, "isFinal"));
                 Object alignment = invokeNoArg(enrichedChunk, "getAlignment");
                 if (alignment == null) {
-                    recordCaptureHookDiagnostic("normal_playback_chunk_alignment_missing");
-                    throw new IOException("Playback chunk has no character alignment; cannot safely reconstruct chapter audio.");
+                    String audioType = audioValue == null ? "null" : audioValue.getClass().getSimpleName();
+                    int audioLength = audioValue instanceof String ? ((String) audioValue).length() : -1;
+                    ExportLogStore.recordEvent("normal_playback_chunk_alignment_missing chunkClass="
+                            + enrichedChunk.getClass().getName()
+                            + " audioType=" + audioType + " audioLength=" + audioLength
+                            + " final=" + finalChunk + " shape=" + describeChunkShape(enrichedChunk));
+                    // Some stream implementations emit a terminal control item with no
+                    // audio payload or alignment. It is not an audio chunk and must not
+                    // invalidate already captured audio.
+                    if ((audioValue == null || (audioValue instanceof String
+                            && ((String) audioValue).trim().isEmpty())) && finalChunk) {
+                        ExportLogStore.recordEvent("normal_playback_terminal_control_chunk_ignored");
+                        return;
+                    }
+                    throw new IOException("Playback audio chunk has no character alignment ("
+                            + audioType + ", length=" + audioLength + "); refusing to save unaligned audio.");
                 }
                 Object charsValue = invokeNoArg(alignment, "getChars");
                 Object durationsValue = invokeNoArg(alignment, "getCharDurationsMs");
-                Object audioValue = invokeNoArg(enrichedChunk, "getAudio");
                 if (!(charsValue instanceof List) || !(durationsValue instanceof List)
                         || !(audioValue instanceof String)) {
                     recordCaptureHookDiagnostic("normal_playback_chunk_payload_types chars="
@@ -273,7 +288,11 @@ public final class OfflineAudioExportBridge {
                 moveReplacing(temporary, target);
                 state.nextPosition = Math.addExact(position, chars.size());
                 state.chunkCount++;
-                state.finalSeen = Boolean.TRUE.equals(invokeNoArg(enrichedChunk, "isFinal"));
+                state.finalSeen = finalChunk;
+                ExportLogStore.recordEvent("audio_chunk_checkpoint_saved chunk=" + state.chunkCount
+                        + " offset=" + position + " chars=" + chars.size()
+                        + " nextOffset=" + state.nextPosition + " final=" + finalChunk
+                        + " fileBytes=" + target.length());
             }
         } catch (Throwable failure) {
             if (state != null) {
@@ -307,6 +326,44 @@ public final class OfflineAudioExportBridge {
             current = outer;
         }
         return null;
+    }
+
+    private static String describeChunkShape(Object value) {
+        if (value == null) return "null";
+        StringBuilder shape = new StringBuilder();
+        try {
+            Method[] methods = value.getClass().getMethods();
+            int count = 0;
+            for (Method method : methods) {
+                if (method.getParameterTypes().length != 0) continue;
+                String name = method.getName();
+                if (!(name.startsWith("get") || name.startsWith("is"))) continue;
+                if (count++ > 0) shape.append(',');
+                shape.append(name);
+                if (count >= 24) break;
+            }
+        } catch (Throwable ignored) {}
+        shape.append(";fields=");
+        try {
+            Class<?> type = value.getClass();
+            int count = 0;
+            while (type != null && count < 24) {
+                for (Field field : type.getDeclaredFields()) {
+                    if (count++ > 0) shape.append(',');
+                    shape.append(field.getName());
+                    if (count >= 24) break;
+                }
+                type = type.getSuperclass();
+            }
+        } catch (Throwable ignored) {}
+        String result = shape.toString();
+        return result.length() > 700 ? result.substring(0, 700) : result;
+    }
+
+    private static void reportExportStage(ExportProgressListener listener, String stage) {
+        if (stage == null || stage.trim().isEmpty()) return;
+        ExportLogStore.recordEvent("export_stage " + stage);
+        if (listener != null) listener.onStage(stage);
     }
 
     private static void recordCaptureHookDiagnostic(String event) {
@@ -514,7 +571,11 @@ public final class OfflineAudioExportBridge {
         int chapterCursor = 0;
         long lastReportedPosition = Long.MIN_VALUE;
         long lastReportAt = 0L;
+        reportExportStage(progressListener, "Preparing chapters "
+                + (first.index + 1) + "–" + (last.index + 1) + " of " + totalChapters);
         if (progressListener != null) progressListener.onRangeStarted(rangeLength);
+        ExportLogStore.recordEvent("chapter_range_prepared first=" + (first.index + 1)
+                + " last=" + (last.index + 1) + " characters=" + rangeLength);
 
         // Long books use bounded normal-playback WSS sessions. A chapter may
         // span multiple windows; it is assembled only after all its characters
@@ -529,6 +590,7 @@ public final class OfflineAudioExportBridge {
             long sessionStartedAt = System.currentTimeMillis();
             long capturedUntil = sessionStart;
             try {
+                reportExportStage(progressListener, "Connecting playback stream at character offset " + sessionStart);
                 setFieldValue(service, "tag", tag);
                 try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, true); }
                 catch (Throwable ignored) {}
@@ -547,6 +609,10 @@ public final class OfflineAudioExportBridge {
                         + (expressiveness != null && !expressiveness.trim().isEmpty()));
                 session = open.invoke(service, streamUrl, sessionStart, readId);
                 if (session == null) throw new IOException("ElevenReader did not open a playback stream.");
+                reportExportStage(progressListener, "Playback stream connected; fetching audio for chapters "
+                        + (first.index + 1) + "–" + (last.index + 1));
+                ExportLogStore.recordEvent("playback_stream_connected offset=" + sessionStart
+                        + " windowEnd=" + sessionEnd);
                 try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, true); }
                 catch (Throwable ignored) {}
                 // ReadsStreamingService.open() creates the WSS session independently of
@@ -576,7 +642,21 @@ public final class OfflineAudioExportBridge {
                         throw new IOException("ElevenReader playback stream failed.", (Throwable) streamError);
                     }
                     boolean hasBytes = Boolean.TRUE.equals(hasMoreBytes.invoke(session));
-                    if (hasBytes) getNextChunk.invoke(session);
+                    if (hasBytes) {
+                        int chunksBefore;
+                        synchronized (state) { chunksBefore = state.chunkCount; }
+                        getNextChunk.invoke(session);
+                        int chunksAfter;
+                        long nextOffset;
+                        synchronized (state) {
+                            chunksAfter = state.chunkCount;
+                            nextOffset = state.nextPosition;
+                        }
+                        if (chunksAfter > chunksBefore) {
+                            reportExportStage(progressListener, "Saved audio chunk " + chunksAfter
+                                    + "; captured through character " + nextOffset);
+                        }
+                    }
                     Throwable captureFailure;
                     synchronized (state) {
                         captureFailure = state.failure;
@@ -642,10 +722,19 @@ public final class OfflineAudioExportBridge {
             sessionStart = Math.min(rangeEnd, capturedUntil);
             while (chapterCursor < chapters.size() && chapters.get(chapterCursor).end <= sessionStart) {
                 ChapterRow currentChapter = chapters.get(chapterCursor);
+                reportExportStage(progressListener, "Building chapter " + (currentChapter.index + 1)
+                        + ": " + currentChapter.title);
+                ExportLogStore.recordEvent("chapter_audio_build_started chapter=" + (currentChapter.index + 1)
+                        + " title=" + currentChapter.title);
                 List<ChunkFile> chunks = listChunks(chunkDirectory);
                 ChapterResult result = exportChapter(bookDirectory, currentChapter, chunks, cancelSignal);
+                reportExportStage(progressListener, "Verifying chapter " + (currentChapter.index + 1)
+                        + ": " + currentChapter.title);
                 writeChapterSidecar(bookDirectory, result);
                 completed.put(currentChapter.index, result);
+                ExportLogStore.recordEvent("chapter_checkpoint_verified chapter=" + (currentChapter.index + 1)
+                        + " title=" + currentChapter.title + " bytes=" + result.bytes
+                        + " sha256=" + result.sha256 + " durationMs=" + result.durationMs);
                 if (completed.size() % 50 == 0 || completed.size() == totalChapters) {
                     writeManifest(manifestFile, bookTitle, author, narrator, language, genre,
                             publicationDate, description, readId, voiceId, totalChapters, completed);
@@ -658,6 +747,7 @@ public final class OfflineAudioExportBridge {
         if (chapterCursor != chapters.size()) {
             throw new IOException("Playback capture finished before all selected chapter boundaries were covered.");
         }
+        reportExportStage(progressListener, "All chapters in this range are verified");
         if (progressListener != null) progressListener.onRangeProgress(rangeLength, rangeLength);
         deleteDirectoryTree(chunkDirectory);
     }
