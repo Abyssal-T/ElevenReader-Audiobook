@@ -346,6 +346,8 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         for field in ("isModeratedText", "getSpeakers", "decodedBytes", "audioSignature"):
             self.assertIn(field, helper)
         self.assertIn("Base64.decode(encoded, Base64.DEFAULT)", helper)
+        self.assertIn("encoded.length() > 64 * 1024", helper)
+        self.assertIn("decodeSkipped=diagnostic-size-limit", helper)
         self.assertNotIn("append(encoded)", helper)
         self.assertIn("private static String describeAudioSignature(", self.bridge)
 
