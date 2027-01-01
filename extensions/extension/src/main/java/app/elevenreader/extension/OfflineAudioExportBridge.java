@@ -1077,17 +1077,19 @@ public final class OfflineAudioExportBridge {
         PersistableBundle extras = new PersistableBundle();
         extras.putString(UIDT_KEY_REQUEST_PATH, requestFile.getAbsolutePath());
         extras.putString(UIDT_KEY_WORK_NAME, workName);
-        boolean saved = preferences.edit()
+        SharedPreferences.Editor scheduleEditor = preferences.edit()
                 .putInt(PREF_UIDT_JOB_ID, jobId)
-                .putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
                 .putBoolean(PREF_UIDT_RUNNING, false)
                 .putLong(PREF_UIDT_HEARTBEAT, 0L)
                 .putInt(PREF_UIDT_PROCESS_ID, -1)
                 .putString(PREF_UIDT_STATE, "ENQUEUED")
                 .putString(PREF_UIDT_STAGE, "Waiting for network")
                 .putInt("uidt_attempt", 0)
-                .remove(PREF_UIDT_ERROR)
-                .commit();
+                .remove(PREF_UIDT_ERROR);
+        // Automatic recovery must preserve a concurrent user-cancel latch. Only
+        // an explicit user action (new export or Resume) may clear that latch.
+        if (replace) scheduleEditor.putBoolean(PREF_UIDT_CANCEL_REQUESTED, false);
+        boolean saved = scheduleEditor.commit();
         if (!saved) throw new IOException("Could not persist the user-initiated export job.");
         // Never cancel an active export to make room for a different request.
         // A stale, inactive JobScheduler entry may be cleaned up safely.
