@@ -1908,31 +1908,39 @@ public final class OfflineAudioExportBridge {
                 row.setPadding(settingsDp(activity, 24), settingsDp(activity, 12),
                         settingsDp(activity, 20), settingsDp(activity, 12));
                 row.setMinimumHeight(settingsDp(activity, 64));
-                row.setBackgroundResource(android.R.drawable.list_selector_background);
+                android.util.TypedValue selectableBackground = new android.util.TypedValue();
+                if (activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackground,
+                        selectableBackground, true) && selectableBackground.resourceId != 0) {
+                    row.setBackgroundResource(selectableBackground.resourceId);
+                } else {
+                    row.setBackgroundResource(android.R.drawable.list_selector_background);
+                }
                 row.setClickable(true);
+                row.setContentDescription("Audiobook exporter settings");
                 row.setFocusable(true);
 
-                android.widget.TextView icon = new android.widget.TextView(activity);
-                icon.setText("⚙");
-                icon.setTextSize(19f);
-                icon.setGravity(android.view.Gravity.CENTER);
-                icon.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary,
-                        android.graphics.Color.LTGRAY));
+                android.widget.ImageView icon = new android.widget.ImageView(activity);
+                icon.setImageResource(android.R.drawable.ic_menu_manage);
+                android.util.TypedValue iconTint = new android.util.TypedValue();
+                if (activity.getTheme().resolveAttribute(android.R.attr.textColorSecondary, iconTint, true)) {
+                    icon.setColorFilter(iconTint.data, android.graphics.PorterDuff.Mode.SRC_IN);
+                }
+                icon.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
                 row.addView(icon, new android.widget.LinearLayout.LayoutParams(
-                        settingsDp(activity, 34), android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+                        settingsDp(activity, 24), settingsDp(activity, 24)));
 
                 android.widget.LinearLayout labels = new android.widget.LinearLayout(activity);
                 labels.setOrientation(android.widget.LinearLayout.VERTICAL);
-                labels.setPadding(settingsDp(activity, 12), 0, settingsDp(activity, 8), 0);
+                labels.setPadding(settingsDp(activity, 16), 0, settingsDp(activity, 8), 0);
                 android.widget.TextView title = new android.widget.TextView(activity);
-                title.setText("Patch tools");
-                title.setTextSize(15f);
+                title.setText("Audiobook exporter");
+                title.setTextSize(16f);
                 title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.NORMAL);
                 title.setTextColor(resolveThemeColor(activity, android.R.attr.textColorPrimary,
                         android.graphics.Color.WHITE));
                 android.widget.TextView subtitle = new android.widget.TextView(activity);
-                subtitle.setText("Audiobook export and diagnostics");
-                subtitle.setTextSize(12f);
+                subtitle.setText("Create M4B audiobooks and view diagnostics");
+                subtitle.setTextSize(13f);
                 subtitle.setTextColor(resolveThemeColor(activity, android.R.attr.textColorSecondary,
                         android.graphics.Color.LTGRAY));
                 labels.addView(title);
