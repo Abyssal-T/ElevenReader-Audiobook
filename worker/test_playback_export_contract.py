@@ -167,7 +167,8 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("val guardedCallIndex = uriQueryCallIndex", patch)
         self.assertNotIn("normalizeStreamingUriArgument", patch)
         self.assertIn("Opcode.INVOKE_STATIC", patch)
-        self.assertIn("guardedReference?.name == \"safeGetQueryParameter\"", patch)
+        self.assertIn("guardedReference != null &&", patch)
+        self.assertIn('guardedReference.name == "safeGetQueryParameter"', patch)
         self.assertIn("opaque-URI-safe query guard was not installed", patch)
         guard = method_body((Path(__file__).resolve().parents[1] /
             "extensions/extension/src/main/java/app/elevenreader/extension/CrashLogProvider.java").read_text(encoding="utf-8"),
