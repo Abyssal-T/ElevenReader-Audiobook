@@ -26,7 +26,6 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         extension = root / "extensions/extension/src/main/java/app/elevenreader/extension"
         cls.bridge = (extension / "OfflineAudioExportBridge.java").read_text(encoding="utf-8")
-        cls.worker = (extension / "PlaybackExportWorker.java").read_text(encoding="utf-8")
         cls.patch = (root / "patches/src/main/kotlin/app/elevenreader/patches/OfflineAudioExportPatch.kt").read_text(encoding="utf-8")
         cls.assembler = (extension / "M4bAssembler.java").read_text(encoding="utf-8")
 
@@ -114,16 +113,6 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("getPendingJob(jobId)", self.bridge)
         active = method_body(self.bridge, "private static boolean isUserInitiatedExportActive(")
         self.assertIn("PREF_UIDT_CANCEL_REQUESTED", active)
-
-    def test_worker_requires_foreground_execution_and_isolates_completion_notification(self):
-        body = method_body(self.worker, "public Result doWork()")
-        self.assertLess(body.index("setForegroundAsync(foregroundInfo"), body.index("runExportRequest("))
-        self.assertIn("export_foreground_service_start_failed", body)
-        self.assertIn("Could not start the required foreground export service", body)
-        self.assertIn("throw new java.io.IOException", body)
-        notification = method_body(self.worker, "private void postCompletionNotification(")
-        self.assertIn("export_completion_notification_failed", notification)
-        self.assertIn("Audiobook export completed but notification failed", notification)
 
     def test_active_export_never_uses_native_offline_pipeline(self):
         for signature in (
@@ -230,11 +219,6 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("createNoOpDependencyProvider", clone)
         self.assertIn("generatedComponent", resolver)
         self.assertIn("readsStreamingServiceProvider", resolver)
-        self.assertIn("ensurePlaybackServiceAvailable", self.worker)
-        self.assertIn("postCompletionNotification", self.worker)
-        self.assertIn("Result.retry()", self.worker)
-        self.assertLess(self.worker.index("cancelSignal = cancelled"),
-                        self.worker.index("ensurePlaybackServiceAvailable"))
 
     def test_download_publication_recovers_without_regenerating(self):
         run = method_body(self.bridge, "private static Uri runExportRequestInternal(")
@@ -249,6 +233,13 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("clearInflightPublication(context, inflightId)", recovery)
         self.assertIn("isMediaStorePublished(context, uri)", recovery)
 
+    def test_legacy_workmanager_worker_is_not_packaged_or_scheduled(self):
+        root = Path(__file__).resolve().parents[1]
+        worker = root / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportWorker.java"
+        self.assertFalse(worker.exists())
+        self.assertNotIn("WorkManager", self.patch)
+        self.assertIn("cancelLegacyWorkManagerExports", self.bridge)
+
     def test_export_job_failures_are_terminal_and_system_retries_are_bounded(self):
         job = (Path(__file__).resolve().parents[1] /
             "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java").read_text(encoding="utf-8")
@@ -258,14 +249,6 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertNotIn("isRetryable", job)
         self.assertIn('if (attempt > 3)', job)
         self.assertIn('putInt("uidt_attempt", 0)', self.bridge)
-
-    def test_low_storage_pauses_instead_of_retrying_forever(self):
-        worker = method_body(self.worker, "private static boolean isPermanentFailure(")
-        self.assertIn("not enough free storage", worker)
-        service_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
-        service = service_path.read_text(encoding="utf-8")
-        retry = method_body(service, "private static boolean isRetryable(")
-        self.assertIn("not enough free storage", retry)
 
     def test_m4b_storage_preflight_preserves_source_quality(self):
         self.assertIn("requireStorageSpace(output.getParentFile(), totalDurationMs)", self.assembler)
