@@ -374,7 +374,13 @@ public final class OfflineAudioExportBridge {
         result.append(" speakersType=")
                 .append(speakers == null ? "null" : speakers.getClass().getSimpleName());
         if (speakers instanceof List) {
-            result.append(" speakersCount=").append(((List<?>) speakers).size());
+            List<?> speakerList = (List<?>) speakers;
+            result.append(" speakersCount=").append(speakerList.size());
+            if (!speakerList.isEmpty() && speakerList.get(0) != null) {
+                Object firstSpeaker = speakerList.get(0);
+                result.append(" firstSpeakerType=").append(firstSpeaker.getClass().getSimpleName())
+                        .append(" firstSpeakerShape=").append(describeChunkShape(firstSpeaker));
+            }
         } else if (speakers != null && speakers.getClass().isArray()) {
             result.append(" speakersCount=").append(java.lang.reflect.Array.getLength(speakers));
         }
@@ -720,7 +726,10 @@ public final class OfflineAudioExportBridge {
                         capturedUntil = state.nextPosition;
                     }
                     if (captureFailure != null) {
-                        throw new IOException("A playback audio chunk could not be saved.", captureFailure);
+                        String detail = captureFailure.getMessage();
+                        throw new IOException("A playback audio chunk could not be saved"
+                                + (detail == null || detail.trim().isEmpty() ? "." : ": " + detail),
+                                captureFailure);
                     }
                     if (capturedUntil >= sessionEnd) break;
                     if (!hasBytes && Boolean.TRUE.equals(hasEnded.invoke(session))) {
