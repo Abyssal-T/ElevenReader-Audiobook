@@ -207,6 +207,10 @@ public final class OfflineAudioExportBridge {
             synchronized (state) {
                 if (state.failure != null || state.nextPosition >= state.endPosition) return;
                 Object alignment = invokeNoArg(enrichedChunk, "getAlignment");
+                if (alignment == null) {
+                    recordCaptureHookDiagnostic("normal_playback_chunk_alignment_missing");
+                    throw new IOException("Playback chunk has no character alignment; cannot safely reconstruct chapter audio.");
+                }
                 Object charsValue = invokeNoArg(alignment, "getChars");
                 Object durationsValue = invokeNoArg(alignment, "getCharDurationsMs");
                 Object audioValue = invokeNoArg(enrichedChunk, "getAudio");
@@ -1311,6 +1315,9 @@ public final class OfflineAudioExportBridge {
             for (int i = 0; i < selectedValues.length(); i++) selected.add(selectedValues.getInt(i));
         }
         ExportSelection selection = selected.isEmpty() ? null : new ExportSelection(selected, chapters.length());
+        CrashLogProvider.recordEvent("m4b_export_request_loaded selected=" + selected.size()
+                + " total=" + chapters.length()
+                + " key=" + safeLogValue(request.optString("selectionKey", "all")));
         File outputDirectory = new File(context.getFilesDir(), "elevenreader-exports");
         String wsBase = request.optString("wsBase", "");
         String expressiveness = request.optString("expressiveness", null);
@@ -1750,16 +1757,45 @@ public final class OfflineAudioExportBridge {
                 File outputRoot = new File(activity.getFilesDir(), "elevenreader-exports");
                 String prefix = safeBookName(readId) + "-" + safeBookName(voiceId) + "-playback";
                 File bookDirectory = null;
-                File[] candidates = outputRoot.listFiles();
-                if (candidates != null) {
-                    for (File candidate : candidates) {
-                        if (candidate.isDirectory() && candidate.getName().startsWith(prefix)
-                                && (bookDirectory == null || candidate.lastModified() > bookDirectory.lastModified())) {
-                            bookDirectory = candidate;
+                SharedPreferences savedPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                // A partial export has its own selection-keyed checkpoint directory.
+                // Prefer the directory named by the persisted request; choosing the
+                // newest book/voice directory can accidentally show an older full-book
+                // manifest (for example, 3 / 3241 for a three-chapter request).
+                String activeRequestPath = savedPreferences.getString(PREF_REQUEST_PATH, null);
+                boolean resolvedFromRequest = false;
+                if (activeRequestPath != null) {
+                    File activeRequestFile = new File(activeRequestPath);
+                    if (activeRequestFile.isFile()) {
+                        try {
+                            JSONObject activeRequest = new JSONObject(readUtf8(activeRequestFile));
+                            if (readId.equals(activeRequest.optString("readId", ""))
+                                    && voiceId.equals(activeRequest.optString("voiceId", ""))) {
+                                String activeSelectionKey = activeRequest.optString("selectionKey", "all");
+                                String selectionSuffix = "all".equals(activeSelectionKey)
+                                        ? "" : "-sel-" + safeBookName(activeSelectionKey);
+                                bookDirectory = new File(outputRoot, prefix + selectionSuffix);
+                                resolvedFromRequest = true;
+                                CrashLogProvider.recordEvent("export_status_checkpoint_directory_resolved selection="
+                                        + safeBookName(activeSelectionKey));
+                            }
+                        } catch (Throwable failure) {
+                            CrashLogProvider.recordEvent("export_status_request_read_failed="
+                                    + failure.getClass().getSimpleName());
                         }
                     }
                 }
-                SharedPreferences savedPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                if (!resolvedFromRequest) {
+                    File[] candidates = outputRoot.listFiles();
+                    if (candidates != null) {
+                        for (File candidate : candidates) {
+                            if (candidate.isDirectory() && candidate.getName().startsWith(prefix)
+                                    && (bookDirectory == null || candidate.lastModified() > bookDirectory.lastModified())) {
+                                bookDirectory = candidate;
+                            }
+                        }
+                    }
+                }
                 String savedWorkName = savedPreferences.getString(PREF_WORK_NAME, null);
                 if (savedWorkName != null) {
                     workerState = savedPreferences.getString(PREF_UIDT_STATE, "ENQUEUED");
@@ -2040,6 +2076,11 @@ public final class OfflineAudioExportBridge {
         try {
             CrashLogProvider.recordEvent("m4b_export_begin_entered");
             JSONObject request = buildExportRequest(readMetaForExport, selection);
+            JSONArray requestedSelection = request.optJSONArray("selectedChapterIndices");
+            CrashLogProvider.recordEvent("m4b_export_selection_built selected="
+                    + (requestedSelection == null ? 0 : requestedSelection.length())
+                    + " total=" + request.optJSONArray("chapters").length()
+                    + " key=" + safeLogValue(request.optString("selectionKey", "all")));
             SharedPreferences streamPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             String wsBase = streamPreferences.getString(PREF_STREAM_WS_BASE, null);
             String streamReadId = streamPreferences.getString(PREF_STREAM_READ_ID, null);
