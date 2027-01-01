@@ -60,15 +60,26 @@ public final class ExportLogStore {
                 StringBuilder line = new StringBuilder(stamp).append(" [").append(level)
                         .append("] ").append(event == null ? "" : event).append('\n');
                 if (failure != null) {
-                    line.append(failure.getClass().getName()).append(": ")
-                            .append(failure.getMessage() == null ? "" : failure.getMessage()).append('\n');
-                    for (StackTraceElement frame : failure.getStackTrace()) {
-                        line.append("    at ").append(frame).append('\n');
-                        if (line.length() > 12000) {
-                            line.append("    ... stack trace truncated ...\n");
-                            break;
+                    // Preserve wrapped playback/HTTP/decoder causes. The previous
+                    // logger wrote only the outer IOException, hiding the actual
+                    // stream error that caused a capture window to fail.
+                    Throwable cause = failure;
+                    int causeDepth = 0;
+                    while (cause != null && causeDepth < 5 && line.length() < 12000) {
+                        line.append(cause.getClass().getName()).append(": ")
+                                .append(cause.getMessage() == null ? "" : cause.getMessage()).append('\n');
+                        for (StackTraceElement frame : cause.getStackTrace()) {
+                            line.append("    at ").append(frame).append('\n');
+                            if (line.length() > 12000) {
+                                line.append("    ... stack trace truncated ...\n");
+                                break;
+                            }
                         }
+                        cause = cause.getCause();
+                        if (cause != null) line.append("Caused by: ");
+                        causeDepth++;
                     }
+                    if (cause != null) line.append("    ... cause chain truncated ...\n");
                 }
                 try (FileOutputStream output = new FileOutputStream(file, true)) {
                     output.write(line.toString().getBytes(StandardCharsets.UTF_8));
