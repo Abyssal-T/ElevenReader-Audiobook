@@ -163,12 +163,12 @@ public final class OfflineAudioExportBridge {
                     service.getClass().getName())) {
                 Object previous = streamingServiceRef;
                 streamingServiceRef = service;
-                CrashLogProvider.recordEvent("normal_playback_streaming_service_captured");
+                ExportLogStore.recordEvent("normal_playback_streaming_service_captured");
                 if (previous == null) tryAutoExport(getCurrentActivity(), true);
                 else tryAutoExport(getCurrentActivity(), false);
             }
         } catch (Throwable failure) {
-            CrashLogProvider.recordEvent("normal_playback_service_capture_failed="
+            ExportLogStore.recordEvent("normal_playback_service_capture_failed="
                     + failure.getClass().getSimpleName());
         }
     }
@@ -277,7 +277,7 @@ public final class OfflineAudioExportBridge {
             if (state != null) {
                 synchronized (state) { state.failure = failure; }
             }
-            CrashLogProvider.recordEvent("normal_playback_chunk_capture_failed="
+            ExportLogStore.recordEvent("normal_playback_chunk_capture_failed="
                     + failure.getClass().getSimpleName());
             Log.e("ElevenReaderExport", "Could not persist normal playback audio chunk", failure);
         }
@@ -313,7 +313,7 @@ public final class OfflineAudioExportBridge {
         int separator = event == null ? -1 : event.indexOf(' ');
         String key = separator < 0 ? event : event.substring(0, separator);
         if (key != null && CAPTURE_HOOK_DIAGNOSTICS.add(key)) {
-            CrashLogProvider.recordEvent(event);
+            ExportLogStore.recordEvent(event);
         }
     }
 
@@ -472,12 +472,12 @@ public final class OfflineAudioExportBridge {
                 }
             }
             if (constructor == null) {
-                CrashLogProvider.recordEvent("playback_service_constructor_mismatch fields="
+                ExportLogStore.recordEvent("playback_service_constructor_mismatch fields="
                         + Arrays.toString(names) + " candidates=" + constructorDiagnostics);
                 throw new IOException("Could not find a playback service constructor compatible with the captured ElevenReader dependencies.");
             }
             constructor.setAccessible(true);
-            CrashLogProvider.recordEvent("playback_service_constructor_verified parameters="
+            ExportLogStore.recordEvent("playback_service_constructor_verified parameters="
                     + Arrays.toString(constructor.getParameterTypes()));
             return constructor.newInstance(arguments);
         } catch (IOException failure) {
@@ -541,7 +541,7 @@ public final class OfflineAudioExportBridge {
                     streamUri.appendQueryParameter("expressiveness", expressiveness);
                 }
                 String streamUrl = streamUri.build().toString();
-                CrashLogProvider.recordEvent("playback_stream_open_url_built voice_id_present=true expressiveness_present="
+                ExportLogStore.recordEvent("playback_stream_open_url_built voice_id_present=true expressiveness_present="
                         + (expressiveness != null && !expressiveness.trim().isEmpty()));
                 session = open.invoke(service, streamUrl, sessionStart, readId);
                 if (session == null) throw new IOException("ElevenReader did not open a playback stream.");
@@ -562,7 +562,7 @@ public final class OfflineAudioExportBridge {
                 if (!tag.equals(String.valueOf(sessionTag))) {
                     throw new IOException("The isolated playback stream rejected its capture identity.");
                 }
-                CrashLogProvider.recordEvent("playback_capture_identity_bound");
+                ExportLogStore.recordEvent("playback_capture_identity_bound");
                 Method hasMoreBytes = session.getClass().getMethod("hasMoreBytes");
                 Method hasEnded = session.getClass().getMethod("hasEnded");
                 Method getNextChunk = session.getClass().getMethod("getNextChunk");
@@ -611,18 +611,18 @@ public final class OfflineAudioExportBridge {
                 if (capturedUntil <= sessionStart) {
                     throw new IOException("Playback session produced no character-aligned audio.");
                 }
-                CrashLogProvider.recordEvent("playback_capture_window_complete chars="
+                ExportLogStore.recordEvent("playback_capture_window_complete chars="
                         + Math.min(rangeEnd, capturedUntil) + "/" + rangeEnd
                         + " chunks=" + state.chunkCount);
             } catch (IOException failure) {
-                CrashLogProvider.recordEvent("playback_capture_window_failed start=" + sessionStart
+                ExportLogStore.recordEvent("playback_capture_window_failed start=" + sessionStart
                         + " end=" + sessionEnd + " error=" + failure.getClass().getSimpleName());
                 throw failure;
             } catch (Throwable failure) {
                 Throwable cause = failure instanceof java.lang.reflect.InvocationTargetException
                         && ((java.lang.reflect.InvocationTargetException) failure).getCause() != null
                         ? ((java.lang.reflect.InvocationTargetException) failure).getCause() : failure;
-                CrashLogProvider.recordEvent("playback_capture_window_failed start=" + sessionStart
+                ExportLogStore.recordEvent("playback_capture_window_failed start=" + sessionStart
                         + " end=" + sessionEnd + " error=" + cause.getClass().getSimpleName());
                 throw new IOException("Could not generate selected chapters through ElevenReader's normal playback stream.", cause);
             } finally {
@@ -755,7 +755,7 @@ public final class OfflineAudioExportBridge {
         try {
             enqueueExportWork(activity.getApplicationContext(), new File(requestPath), workName, replaceExisting);
         } catch (Throwable failure) {
-            CrashLogProvider.recordEvent("pending_export_requeue_failed=" + failure.getClass().getSimpleName());
+            ExportLogStore.recordEvent("pending_export_requeue_failed=" + failure.getClass().getSimpleName());
         }
     }
 
@@ -765,7 +765,7 @@ public final class OfflineAudioExportBridge {
         String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
         String workName = preferences.getString(PREF_WORK_NAME, null);
         if (requestPath == null || workName == null || !new File(requestPath).isFile()) {
-            beginExport(activity, null, false);
+            showExportStartOptions(activity);
             return;
         }
         new Thread(() -> {
@@ -855,11 +855,11 @@ public final class OfflineAudioExportBridge {
                 : String.valueOf(action);
         Activity activity = getCurrentActivity();
         if ("DOWNLOAD".equals(actionName) || "RETRY_DOWNLOAD".equals(actionName)) {
-            CrashLogProvider.recordEvent("m4b_export_download_action_received");
+            ExportLogStore.recordEvent("m4b_export_download_action_received");
             if (activity != null && !activity.isFinishing()) {
-                beginExport(activity, null, false);
+                showExportStartOptions(activity);
             } else {
-                CrashLogProvider.recordEvent("m4b_export_download_action_without_activity");
+                ExportLogStore.recordEvent("m4b_export_download_action_without_activity");
             }
             return unitValue();
         }
@@ -920,7 +920,7 @@ public final class OfflineAudioExportBridge {
             }
             if (editor.commit()) {
                 lastPersistedPlaybackConfig = configKey;
-                CrashLogProvider.recordEvent("normal_playback_stream_config_saved scheme="
+                ExportLogStore.recordEvent("normal_playback_stream_config_saved scheme="
                         + normalizedScheme + " expressiveness_present="
                         + (expressiveness != null && !expressiveness.isEmpty()));
             }
@@ -1019,7 +1019,7 @@ public final class OfflineAudioExportBridge {
                 .putString(PREF_UIDT_STATE, "PAUSED")
                 .putString(PREF_UIDT_STAGE, "Android stopped the export. Resume manually to continue from verified chapters.")
                 .commit();
-        CrashLogProvider.recordEvent("uidt_export_interrupted_process_death_marked_paused");
+        ExportLogStore.recordEvent("uidt_export_interrupted_process_death_marked_paused");
     }
 
     public static void cancelExportFromNotification(Context context) {
@@ -1028,7 +1028,7 @@ public final class OfflineAudioExportBridge {
         SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         preferences.edit().putBoolean(PREF_PAUSED, true).commit();
         markExportPaused(context, null, null);
-        CrashLogProvider.recordEvent("uidt_export_cancelled_from_notification");
+        ExportLogStore.recordEvent("uidt_export_cancelled_from_notification");
     }
 
     /**
@@ -1072,7 +1072,7 @@ public final class OfflineAudioExportBridge {
                     .commit();
             throw new IOException("Android could not schedule the user-initiated export. Keep ElevenReader visible and try again.");
         }
-        CrashLogProvider.recordEvent("uidt_export_job_scheduled id=" + jobId);
+        ExportLogStore.recordEvent("uidt_export_job_scheduled id=" + jobId);
     }
 
     private static void cancelUserInitiatedExport(Context context) {
@@ -1097,7 +1097,7 @@ public final class OfflineAudioExportBridge {
                         if (ownedService.equals(info.getService())) scheduler.cancel(info.getId());
                     }
                 } catch (Throwable failure) {
-                    CrashLogProvider.recordEvent("uidt_export_legacy_job_cancel_failed="
+                    ExportLogStore.recordEvent("uidt_export_legacy_job_cancel_failed="
                             + failure.getClass().getSimpleName());
                 }
             }
@@ -1142,11 +1142,11 @@ public final class OfflineAudioExportBridge {
                         ? null : info.getExtras().getString("EXTRA_WORK_SPEC_ID");
                 if (workSpecId != null && exportWorkIds.contains(workSpecId)) {
                     scheduler.cancel(info.getId());
-                    CrashLogProvider.recordEvent("legacy_workmanager_export_job_cancelled");
+                    ExportLogStore.recordEvent("legacy_workmanager_export_job_cancelled");
                 }
             }
         } catch (Throwable failure) {
-            CrashLogProvider.recordEvent("legacy_workmanager_export_cancel_failed="
+            ExportLogStore.recordEvent("legacy_workmanager_export_cancel_failed="
                     + failure.getClass().getSimpleName());
         }
     }
@@ -1167,7 +1167,7 @@ public final class OfflineAudioExportBridge {
                     .putString(PREF_UIDT_ERROR, safeMessage)
                     .commit();
         } catch (Throwable failure) {
-            CrashLogProvider.recordException("Could not persist failed export state", failure);
+            ExportLogStore.recordException("Could not persist failed export state", failure);
         }
     }
 
@@ -1315,7 +1315,7 @@ public final class OfflineAudioExportBridge {
             for (int i = 0; i < selectedValues.length(); i++) selected.add(selectedValues.getInt(i));
         }
         ExportSelection selection = selected.isEmpty() ? null : new ExportSelection(selected, chapters.length());
-        CrashLogProvider.recordEvent("m4b_export_request_loaded selected=" + selected.size()
+        ExportLogStore.recordEvent("m4b_export_request_loaded selected=" + selected.size()
                 + " total=" + chapters.length()
                 + " key=" + safeLogValue(request.optString("selectionKey", "all")));
         File outputDirectory = new File(context.getFilesDir(), "elevenreader-exports");
@@ -1371,6 +1371,20 @@ public final class OfflineAudioExportBridge {
         return (int) (value * activity.getResources().getDisplayMetrics().density + 0.5f);
     }
 
+    private static void showExportStartOptions(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        ExportLogStore.initialize(activity);
+        new AlertDialog.Builder(activity)
+                .setTitle("Create audiobook")
+                .setMessage("Choose what to export. Nothing is downloaded until you confirm the selection.")
+                .setItems(new String[]{"Full audiobook", "Choose chapters"}, (dialog, which) -> {
+                    if (which == 0) beginExport(activity, null, true);
+                    else if (which == 1) showChapterSelection(activity);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private static void showExportChoices(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         android.widget.LinearLayout panel = new android.widget.LinearLayout(activity);
@@ -1397,9 +1411,9 @@ public final class OfflineAudioExportBridge {
                 settingsDp(activity, 24), settingsDp(activity, 8));
         panel.addView(section);
 
-        addPatchSettingsRow(activity, panel, "Create or resume audiobook",
-                "Export the full book as an M4B with chapter navigation.", "▶",
-                () -> beginExport(activity, null, true));
+        addPatchSettingsRow(activity, panel, "New audiobook export",
+                "Choose the full book or only the chapters you want.", "▶",
+                () -> showExportStartOptions(activity));
         addPatchSettingsDivider(activity, panel);
         addPatchSettingsRow(activity, panel, "Choose chapters",
                 "Select individual chapters or an inclusive chapter range.", "☷",
@@ -1419,9 +1433,9 @@ public final class OfflineAudioExportBridge {
         diagnosticsSection.setPadding(settingsDp(activity, 24), settingsDp(activity, 18),
                 settingsDp(activity, 24), settingsDp(activity, 8));
         panel.addView(diagnosticsSection);
-        addPatchSettingsRow(activity, panel, "Debug log",
-                "View, copy, clear, or save diagnostic history.", "≡",
-                () -> CrashLogProvider.showLogDialog(activity));
+        addPatchSettingsRow(activity, panel, "Audiobook export log",
+                "View or save logs from audiobook exports only.", "≡",
+                () -> ExportLogStore.showLogDialog(activity));
 
         new AlertDialog.Builder(activity)
                 .setTitle("Patch settings")
@@ -1517,7 +1531,7 @@ public final class OfflineAudioExportBridge {
             int pad = (int) (16 * activity.getResources().getDisplayMetrics().density);
             layout.setPadding(pad, pad, pad, 0);
             android.widget.TextView hint = new android.widget.TextView(activity);
-            hint.setText("Choose individual chapters below, or enter an inclusive start/end range. Leave both range fields blank to use only the checked chapters. If nothing is checked and both fields are blank, all chapters are included.");
+            hint.setText("Check the chapters you want, or enter an inclusive start/end range. An empty selection is not treated as the full book. Use the separate Full audiobook option when you want every chapter.");
             layout.addView(hint);
             android.widget.LinearLayout range = new android.widget.LinearLayout(activity);
             range.setOrientation(android.widget.LinearLayout.HORIZONTAL);
@@ -1570,8 +1584,10 @@ public final class OfflineAudioExportBridge {
                         if (selected.isEmpty() && (!firstText.isEmpty() || !lastText.isEmpty())) {
                             throw new IllegalArgumentException("The selected range contains no chapters.");
                         }
-                        ExportSelection choice = selected.isEmpty()
-                                ? null : new ExportSelection(selected, chapters.size());
+                        if (selected.isEmpty()) {
+                            throw new IllegalArgumentException("Select at least one chapter, or go back and choose Full audiobook.");
+                        }
+                        ExportSelection choice = new ExportSelection(selected, chapters.size());
                         dialog.dismiss();
                         showSelectionPreview(activity, labels, characterCounts, selected, choice);
                     } catch (Throwable failure) {
@@ -1776,11 +1792,11 @@ public final class OfflineAudioExportBridge {
                                         ? "" : "-sel-" + safeBookName(activeSelectionKey);
                                 bookDirectory = new File(outputRoot, prefix + selectionSuffix);
                                 resolvedFromRequest = true;
-                                CrashLogProvider.recordEvent("export_status_checkpoint_directory_resolved selection="
+                                ExportLogStore.recordEvent("export_status_checkpoint_directory_resolved selection="
                                         + safeBookName(activeSelectionKey));
                             }
                         } catch (Throwable failure) {
-                            CrashLogProvider.recordEvent("export_status_request_read_failed="
+                            ExportLogStore.recordEvent("export_status_request_read_failed="
                                     + failure.getClass().getSimpleName());
                         }
                     }
@@ -1926,7 +1942,7 @@ public final class OfflineAudioExportBridge {
                 if (pending) builder.setPositiveButton("Resume export", (dialog, which) -> resumePendingExport(activity));
                 else if (lastOutputUri != null && !lastOutputUri.isEmpty()) {
                     builder.setPositiveButton("Open last M4B", (dialog, which) -> openLastExport(activity));
-                } else builder.setPositiveButton("Start export", (dialog, which) -> beginExport(activity, null, false));
+                } else builder.setPositiveButton("New export", (dialog, which) -> showExportStartOptions(activity));
                 if (pending) builder.setNeutralButton("Cancel export", (dialog, which) -> cancelExport(activity));
                 builder.setNegativeButton("Close", null).show();
             });
@@ -2031,10 +2047,10 @@ public final class OfflineAudioExportBridge {
                                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                                 android.view.Gravity.BOTTOM);
                 root.addView(container, params);
-                CrashLogProvider.recordEvent("settings_patch_tools_row_attached");
+                ExportLogStore.recordEvent("settings_patch_tools_row_attached");
             } catch (Throwable failure) {
-                CrashLogProvider.recordException("settings_patch_tools_row_attach_failed", failure);
-                CrashLogProvider.recordEvent("settings_patch_tools_row_failed="
+                ExportLogStore.recordException("settings_patch_tools_row_attach_failed", failure);
+                ExportLogStore.recordEvent("settings_patch_tools_row_failed="
                         + failure.getClass().getName());
                 Log.e("ElevenReaderExport", "Settings patch tools row attachment failed", failure);
             }
@@ -2066,6 +2082,17 @@ public final class OfflineAudioExportBridge {
 
         private static void beginExport(Activity activity, ExportSelection selection, boolean previewBeforeAssembly) {
         if (activity == null || activity.isFinishing()) return;
+        ExportLogStore.initialize(activity);
+        SharedPreferences existing = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (existing.getBoolean(PREF_PENDING, false)) {
+            String existingState = existing.getString(PREF_UIDT_STATE, "PENDING");
+            ExportLogStore.recordEvent("new_export_blocked_existing_request state=" + safeLogValue(existingState));
+            new AlertDialog.Builder(activity).setTitle("An export is already pending")
+                    .setMessage("The existing audiobook export must be resumed or cancelled before starting another one. Its verified chapter files will be kept.")
+                    .setPositiveButton("View export progress", (dialog, which) -> showExportStatus(activity))
+                    .setNegativeButton("Cancel", null).show();
+            return;
+        }
         final Object readMetaForExport = currentReadMeta;
         if (readMetaForExport == null || !hasReadMetaShape(readMetaForExport)) {
             new AlertDialog.Builder(activity).setTitle("Export unavailable")
@@ -2074,10 +2101,10 @@ public final class OfflineAudioExportBridge {
             return;
         }
         try {
-            CrashLogProvider.recordEvent("m4b_export_begin_entered");
+            ExportLogStore.recordEvent("m4b_export_begin_entered");
             JSONObject request = buildExportRequest(readMetaForExport, selection);
             JSONArray requestedSelection = request.optJSONArray("selectedChapterIndices");
-            CrashLogProvider.recordEvent("m4b_export_selection_built selected="
+            ExportLogStore.recordEvent("m4b_export_selection_built selected="
                     + (requestedSelection == null ? 0 : requestedSelection.length())
                     + " total=" + request.optJSONArray("chapters").length()
                     + " key=" + safeLogValue(request.optString("selectionKey", "all")));
@@ -2092,7 +2119,7 @@ public final class OfflineAudioExportBridge {
             if (expressiveness != null && !expressiveness.trim().isEmpty()) {
                 request.put("expressiveness", expressiveness);
             }
-            CrashLogProvider.recordEvent("m4b_export_request_metadata_built stream_config_present=true");
+            ExportLogStore.recordEvent("m4b_export_request_metadata_built stream_config_present=true");
             String readId = request.getString("readId");
             String voiceId = request.getString("voiceId");
             String selectionKey = request.optString("selectionKey", "all");
@@ -2117,19 +2144,21 @@ public final class OfflineAudioExportBridge {
                     .putString(PREF_REQUEST_PATH, requestFile.getAbsolutePath())
                     .putString(PREF_WORK_NAME, workName)
                     .commit();
-            CrashLogProvider.recordEvent("m4b_export_request_persisted");
+            ExportLogStore.recordEvent("m4b_export_request_persisted request=" + requestFile.getName()
+                    + " selection=" + safeLogValue(selectionKey)
+                    + " selected_count=" + (requestedSelection == null ? 0 : requestedSelection.length()));
             enqueueExportWork(activity.getApplicationContext(), requestFile, workName, true);
-            CrashLogProvider.recordEvent("m4b_export_enqueue_returned");
+            ExportLogStore.recordEvent("m4b_export_enqueue_returned");
             Toast.makeText(activity, "M4B export started. Progress is shown in the notification.", Toast.LENGTH_LONG).show();
         } catch (Throwable failure) {
-            CrashLogProvider.recordException("m4b_export_begin_failed", failure);
-            CrashLogProvider.recordEvent("m4b_export_begin_failed=" + failure.getClass().getName());
+            ExportLogStore.recordException("m4b_export_begin_failed", failure);
+            ExportLogStore.recordEvent("m4b_export_begin_failed=" + failure.getClass().getName());
             try {
                 new AlertDialog.Builder(activity).setTitle("Export could not start")
                         .setMessage(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
                         .setPositiveButton("OK", null).show();
             } catch (Throwable dialogFailure) {
-                CrashLogProvider.recordException("m4b_export_error_dialog_failed", dialogFailure);
+                ExportLogStore.recordException("m4b_export_error_dialog_failed", dialogFailure);
                 Log.e("ElevenReaderExport", "Could not show export failure dialog", dialogFailure);
             }
         }
@@ -2351,7 +2380,7 @@ public final class OfflineAudioExportBridge {
             Throwable cause = failure instanceof java.lang.reflect.InvocationTargetException
                     && ((java.lang.reflect.InvocationTargetException) failure).getCause() != null
                     ? ((java.lang.reflect.InvocationTargetException) failure).getCause() : failure;
-            CrashLogProvider.recordEvent("original_download_callback_failed=" + cause.getClass().getName()
+            ExportLogStore.recordEvent("original_download_callback_failed=" + cause.getClass().getName()
                     + ":" + String.valueOf(cause.getMessage()));
             Log.e("ElevenReaderExport", "Original download callback failed", cause);
         }
