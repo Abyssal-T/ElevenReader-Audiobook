@@ -2142,11 +2142,8 @@ public final class OfflineAudioExportBridge {
                 output.getFD().sync();
             }
             String workName = workNameFor(readId, selectionKey);
-            SharedPreferences previousPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String previousWorkName = previousPreferences.getString(PREF_WORK_NAME, null);
-            if (previousWorkName != null && !previousWorkName.equals(workName)) {
-                cancelUserInitiatedExport(activity.getApplicationContext());
-            }
+            // Do not cancel a different request here. The single-request guard above
+            // and the scheduler guard below ensure an active worker is never replaced.
             persistPendingExport(activity, readId, voiceId);
             activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                     .putString(PREF_REQUEST_PATH, requestFile.getAbsolutePath())
