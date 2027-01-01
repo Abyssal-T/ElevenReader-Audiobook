@@ -243,9 +243,22 @@ public final class CrashLogProvider {
                     ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
                     if (clipboard != null) {
                         try {
+                            // Clipboard content crosses Android Binder. Copying the
+                            // complete persistent log can exceed the transaction limit
+                            // on long sessions, so keep clipboard copies deliberately
+                            // small and direct users to "Save full .txt" for everything.
+                            String complete = readCompleteLogHistory();
+                            int copyLimit = 24 * 1024;
+                            boolean truncated = complete.length() > copyLimit;
+                            String copyText = truncated
+                                    ? "[Clipboard copy truncated to the latest 24 KB of text. Use Save full .txt for the complete log.]\\n\\n"
+                                            + complete.substring(complete.length() - copyLimit)
+                                    : complete;
                             clipboard.setPrimaryClip(ClipData.newPlainText(
-                                    "ElevenReader debug log", readCompleteLogHistory()));
-                            Toast.makeText(activity, "Complete log history copied", Toast.LENGTH_SHORT).show();
+                                    "ElevenReader debug log", copyText));
+                            Toast.makeText(activity, truncated
+                                    ? "Recent log copied. Use Save full .txt for the complete log."
+                                    : "Complete log history copied", Toast.LENGTH_LONG).show();
                         } catch (Throwable failure) {
                             Toast.makeText(activity, "Unable to copy full log: "
                                     + failure.getClass().getSimpleName(), Toast.LENGTH_LONG).show();
