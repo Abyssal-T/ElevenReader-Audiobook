@@ -688,6 +688,9 @@ public final class OfflineAudioExportBridge {
         // the instance here; setCurrentReadMeta() triggers deferred work once the
         // Compose player content is available and the Activity is initialized.
         activityReference = new WeakReference<>(activity);
+        // Clean up any persisted jobs from the previous WorkManager exporter
+        // before Android can dispatch them into the obsolete worker path.
+        cancelLegacyWorkManagerExports(activity.getApplicationContext());
     }
 
     private static Activity getCurrentActivity() {
