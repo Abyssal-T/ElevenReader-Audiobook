@@ -322,6 +322,14 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("Deduplicate by event kind", self.bridge)
         self.assertIn("unsupported audio or alignment value types", capture)
 
+    def test_failed_worker_retains_the_step_that_failed(self):
+        service_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
+        service = service_path.read_text(encoding="utf-8")
+        execute = method_body(service, "private void execute(")
+        self.assertIn('preferences.getString(PREF_STAGE, "Unknown export step")', execute)
+        self.assertIn('"Failed during " + failedAtStage', execute)
+        self.assertIn('"export_failed_at_stage " + failedAtStage', execute)
+
     def test_capture_failure_reports_chunk_shape_without_accepting_unaligned_audio(self):
         capture = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
         self.assertIn("normal_playback_chunk_alignment_missing chunkClass=", capture)
