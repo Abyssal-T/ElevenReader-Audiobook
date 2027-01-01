@@ -409,7 +409,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         execute = method_body(service, "private void execute(")
         self.assertIn("long tenthsPercent", execute)
         self.assertIn("captured * 1000L / total", execute)
-        self.assertIn('".0"', execute)
+        self.assertIn('+ "."', execute)
         self.assertIn('"Generating playback audio " + percentage', execute)
 
     def test_export_status_reports_preserved_unaligned_audio_payloads(self):
