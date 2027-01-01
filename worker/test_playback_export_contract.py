@@ -159,36 +159,40 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("RETRY_DOWNLOAD", body)
         self.assertIn("CANCEL_DOWNLOAD", body)
 
-    def test_voice_id_uri_query_callsite_is_replaced_by_a_hierarchical_guard(self):
-        patch_start = self.patch.index("val streamingUriMethod = StreamingApiVoiceIdUriFingerprint.method")
-        patch_end = self.patch.index("// Capture enriched MP3 + character-alignment events", patch_start)
-        patch = self.patch[patch_start:patch_end]
-        self.assertIn('"safeGetQueryParameter"', patch)
-        self.assertIn("val guardedCallIndex = uriQueryCallIndex", patch)
-        self.assertNotIn("normalizeStreamingUriArgument", patch)
-        self.assertIn("Opcode.INVOKE_STATIC", patch)
-        self.assertIn("guardedReference != null &&", patch)
-        self.assertIn('guardedReference.name == "safeGetQueryParameter"', patch)
-        self.assertIn("opaque-URI-safe query guard was not installed", patch)
-        guard = method_body((Path(__file__).resolve().parents[1] /
-            "extensions/extension/src/main/java/app/elevenreader/extension/CrashLogProvider.java").read_text(encoding="utf-8"),
-            "public static String safeGetQueryParameter(")
-        self.assertIn("uri.isHierarchical()", guard)
-        self.assertLess(guard.index("if (!hierarchical)"), guard.index("uri.getQueryParameter(key)"))
-        self.assertIn("streaming_uri_query_guard invoked", guard)
-        self.assertIn("streaming_uri_query_skipped reason=opaque_uri", guard)
-
     def test_normal_playback_stream_is_the_audio_source(self):
         self.assertIn("WssStreamingSessionChunkEmitFingerprint", self.patch)
         self.assertIn("captureEnrichedAudioChunk", self.patch)
         self.assertIn("ReadsStreamingService", self.bridge)
         self.assertIn("streamingServiceRef", self.bridge)
         capture = method_body(self.bridge, "private static void captureAndExportRange(")
-        self.assertLess(capture.index('open.invoke(service, readId, sessionStart, voiceId)'),
+        self.assertIn('open.invoke(service, streamUrl, sessionStart, readId)', capture)
+        self.assertIn('.appendPath("v1").appendPath("reader").appendPath("reads")', capture)
+        self.assertIn('.appendPath("stream").appendPath("v2").appendPath(readId)', capture)
+        self.assertIn('.appendQueryParameter("voice_id", voiceId)', capture)
+        self.assertIn('.appendQueryParameter("offset", Long.toString(sessionStart))', capture)
+        self.assertIn('streamUri.appendQueryParameter("expressiveness", expressiveness)', capture)
+        self.assertLess(capture.index('open.invoke(service, streamUrl, sessionStart, readId)'),
                         capture.index('setFieldValue(session, "tag", tag)'))
         self.assertLess(capture.index('setFieldValue(session, "tag", tag)'),
                         capture.index("getNextChunk.invoke(session)"))
         self.assertIn("playback_capture_identity_bound", capture)
+        hook = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
+        self.assertLess(hook.index("captureNormalPlaybackStreamConfiguration(session)"),
+                        hook.index('findField(session.getClass(), "tag")'))
+        config = method_body(self.bridge, "private static void captureNormalPlaybackStreamConfiguration(")
+        self.assertIn('fieldValue(session, "uri")', config)
+        self.assertIn('putString(PREF_STREAM_WS_BASE, wsBase)', config)
+        self.assertIn('putString(PREF_STREAM_READ_ID, readId)', config)
+        begin = method_body(self.bridge, "private static void beginExport(Activity activity, ExportSelection selection, boolean previewBeforeAssembly)")
+        self.assertIn('request.put("wsBase", wsBase)', begin)
+        self.assertIn("Please play the book once first", begin)
+
+    def test_obsolete_opaque_uri_workaround_is_removed(self):
+        self.assertNotIn("StreamingApiVoiceIdUriFingerprint", self.patch)
+        self.assertNotIn("safeGetQueryParameter", self.patch)
+        self.assertNotIn("safeGetQueryParameter", self.bridge)
+        self.assertNotIn("normalizeStreamingUriArgument", self.bridge)
+        self.assertNotIn("opaque_uri_recovery", self.bridge)
 
     def test_capture_hook_walks_nested_synthetic_owners_to_the_real_wss_session(self):
         self.assertIn("findOwningStreamingSession(collector)", self.bridge)
