@@ -3418,7 +3418,14 @@ public final class OfflineAudioExportBridge {
             for (ChapterRow row : rows) {
                 if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
                 ChapterRow sourceRow = new ChapterRow(row.sourceIndex, row.title, row.start, row.end);
+                // The chapter manager verifies SHA-256 sidecars directly. Older and
+                // interrupted exports can legitimately have valid sidecars before the
+                // periodic manifest flush, so assembly must use the same source of truth
+                // instead of treating those chapters as missing.
                 ChapterResult saved = verifyExistingChapter(sourceBookDirectory, sourceManifest, sourceRow);
+                if (saved == null) {
+                    saved = verifyChapterSidecar(sourceBookDirectory, sourceRow);
+                }
                 if (saved == null) {
                     missing.add(row);
                     continue;
