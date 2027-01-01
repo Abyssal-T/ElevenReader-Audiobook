@@ -2284,18 +2284,23 @@ public final class OfflineAudioExportBridge {
     private static Object invokeOriginalCallback(Object callback, Object action) {
         if (callback == null || action == null) return unitValue();
         try {
-            Class<?> sourceType = Class.forName("io.elevenlabs.domain.Analytics$Event$PlayerActionSource");
+            ClassLoader loader = callback.getClass().getClassLoader();
+            Class<?> sourceType = Class.forName(
+                    "io.elevenlabs.domain.Analytics$Event$PlayerActionSource", false, loader);
             @SuppressWarnings({"rawtypes", "unchecked"})
             Object source = Enum.valueOf((Class<? extends Enum>) sourceType, "ActionsSheetMenuItem");
-            for (Method method : callback.getClass().getMethods()) {
-                if ("invoke".equals(method.getName()) && method.getParameterTypes().length == 2) {
-                    return method.invoke(callback, action, source);
-                }
-            }
+            // Invoke the Kotlin Function2 contract directly. Do not select an
+            // arbitrary obfuscated "invoke" overload from the callback class.
+            Class<?> function2 = Class.forName("kotlin.jvm.functions.Function2", false, loader);
+            Method invoke = function2.getMethod("invoke", Object.class, Object.class);
+            return invoke.invoke(callback, action, source);
         } catch (Throwable failure) {
-            CrashLogProvider.recordEvent("original_download_callback_failed=" + failure.getClass().getName()
-                    + ":" + String.valueOf(failure.getMessage()));
-            Log.e("ElevenReaderExport", "Original download callback failed", failure);
+            Throwable cause = failure instanceof java.lang.reflect.InvocationTargetException
+                    && ((java.lang.reflect.InvocationTargetException) failure).getCause() != null
+                    ? ((java.lang.reflect.InvocationTargetException) failure).getCause() : failure;
+            CrashLogProvider.recordEvent("original_download_callback_failed=" + cause.getClass().getName()
+                    + ":" + String.valueOf(cause.getMessage()));
+            Log.e("ElevenReaderExport", "Original download callback failed", cause);
         }
         return unitValue();
     }
