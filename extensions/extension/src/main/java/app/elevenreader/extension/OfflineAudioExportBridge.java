@@ -2065,10 +2065,27 @@ public final class OfflineAudioExportBridge {
             range.addView(end, new android.widget.LinearLayout.LayoutParams(0,
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             layout.addView(range);
+            layout.addView(selectionControls);
+            android.widget.LinearLayout selectionControls = new android.widget.LinearLayout(activity);
+            selectionControls.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            android.widget.Button selectAll = new android.widget.Button(activity);
+            selectAll.setText("Select all");
+            android.widget.Button deselectAll = new android.widget.Button(activity);
+            deselectAll.setText("Deselect all");
+            selectionControls.addView(selectAll, new android.widget.LinearLayout.LayoutParams(0,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            selectionControls.addView(deselectAll, new android.widget.LinearLayout.LayoutParams(0,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             android.widget.ListView list = new android.widget.ListView(activity);
             list.setChoiceMode(android.widget.ListView.CHOICE_MODE_MULTIPLE);
             list.setAdapter(new android.widget.ArrayAdapter<String>(activity,
                     android.R.layout.simple_list_item_multiple_choice, labels));
+            selectAll.setOnClickListener(v -> {
+                for (int i = 0; i < labels.size(); i++) list.setItemChecked(i, true);
+            });
+            deselectAll.setOnClickListener(v -> {
+                for (int i = 0; i < labels.size(); i++) list.setItemChecked(i, false);
+            });
             list.setLayoutParams(new android.widget.LinearLayout.LayoutParams(
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                     (int) (Math.min(420, Math.max(180, chapters.size() * 44)) *
@@ -2367,6 +2384,22 @@ public final class OfflineAudioExportBridge {
             list.setChoiceMode(android.widget.ListView.CHOICE_MODE_MULTIPLE);
             list.setAdapter(new android.widget.ArrayAdapter<>(activity,
                     android.R.layout.simple_list_item_multiple_choice, labels));
+            android.widget.LinearLayout selectionControls = new android.widget.LinearLayout(activity);
+            selectionControls.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            android.widget.Button selectAll = new android.widget.Button(activity);
+            selectAll.setText("Select all");
+            android.widget.Button deselectAll = new android.widget.Button(activity);
+            deselectAll.setText("Deselect all");
+            selectionControls.addView(selectAll, new android.widget.LinearLayout.LayoutParams(0,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            selectionControls.addView(deselectAll, new android.widget.LinearLayout.LayoutParams(0,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            selectAll.setOnClickListener(v -> {
+                for (int i = 0; i < labels.size(); i++) list.setItemChecked(i, true);
+            });
+            deselectAll.setOnClickListener(v -> {
+                for (int i = 0; i < labels.size(); i++) list.setItemChecked(i, false);
+            });
             android.widget.TextView hint = new android.widget.TextView(activity);
             hint.setText("Select any combination of verified chapters. Assemble creates one M4B containing only the selected saved chapters.");
             hint.setPadding(settingsDp(activity, 18), settingsDp(activity, 12),
@@ -2374,6 +2407,7 @@ public final class OfflineAudioExportBridge {
             android.widget.LinearLayout content = new android.widget.LinearLayout(activity);
             content.setOrientation(android.widget.LinearLayout.VERTICAL);
             content.addView(hint);
+            content.addView(selectionControls);
             content.addView(list, new android.widget.LinearLayout.LayoutParams(
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT, settingsDp(activity, 380)));
             AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Manage saved chapters")
