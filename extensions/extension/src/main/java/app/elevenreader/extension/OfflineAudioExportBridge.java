@@ -2348,7 +2348,41 @@ public final class OfflineAudioExportBridge {
             if (!directory.toPath().startsWith(root.toPath())) throw new IOException("Invalid checkpoint directory.");
             File[] sidecars = directory.listFiles((parent, name) ->
                     name.matches("chapter-[0-9]{5}\\.meta\\.json"));
-            ExportLogStore.recordEvent("saved_chapter_manager_source key=" + safeLogValue(key)
+            String resolvedKey = key;
+            // A request can outlive a changed selection or a partially migrated
+            // checkpoint directory. Search only this book+voice's own checkpoint
+            // directories and select the one with the most durable chapter sidecars.
+            if (sidecars == null || sidecars.length == 0) {
+                String prefix = safeBookName(request.getString("readId")) + "-"
+                        + safeBookName(request.getString("voiceId")) + "-playback";
+                File[] candidates = root.listFiles((parent, name) ->
+                        name.equals(prefix) || name.startsWith(prefix + "-sel-"));
+                File bestDirectory = null;
+                File[] bestSidecars = null;
+                if (candidates != null) {
+                    for (File candidate : candidates) {
+                        if (!candidate.isDirectory()) continue;
+                        File[] found = candidate.listFiles((parent, name) ->
+                                name.matches("chapter-[0-9]{5}\\.meta\\.json"));
+                        if (found != null && found.length > (bestSidecars == null ? 0 : bestSidecars.length)) {
+                            bestDirectory = candidate;
+                            bestSidecars = found;
+                        }
+                    }
+                }
+                if (bestDirectory != null && bestSidecars != null) {
+                    directory = bestDirectory.getCanonicalFile();
+                    sidecars = bestSidecars;
+                    String base = prefix + "-sel-";
+                    resolvedKey = directory.getName().startsWith(base)
+                            ? directory.getName().substring(base.length()) : "all";
+                    request.put("selectionKey", resolvedKey);
+                    request.put("checkpointSelectionKey", resolvedKey);
+                    ExportLogStore.recordEvent("saved_chapter_manager_recovered_directory key="
+                            + safeLogValue(resolvedKey) + " sidecarCount=" + sidecars.length);
+                }
+            }
+            ExportLogStore.recordEvent("saved_chapter_manager_source key=" + safeLogValue(resolvedKey)
                     + " directoryExists=" + directory.isDirectory()
                     + " sidecarCount=" + (sidecars == null ? -1 : sidecars.length));
             List<File> validSidecars = new ArrayList<>();
