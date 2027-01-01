@@ -271,24 +271,30 @@ public final class PlaybackExportJobService extends JobService {
     }
 
     private static boolean isRetryableExportFailure(Throwable failure) {
-        // Inspect the entire cause chain before considering the outer IOException:
-        // playback-stream wrappers otherwise hide permanent server-side denials.
+        // Walk the complete cause chain. ElevenReader wraps inactive-app hCaptcha
+        // denials in IOException, so classify by exception type as well as message.
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            String type = cause.getClass().getName().toLowerCase(java.util.Locale.ROOT);
             String message = cause.getMessage();
-            if (message == null) continue;
-            String lower = message.toLowerCase(java.util.Locale.ROOT);
-            if (lower.contains("unusual activity detected")
+            String lower = message == null ? "" : message.toLowerCase(java.util.Locale.ROOT);
+            if (type.contains("inactiveappcaptchaexception")
+                    || lower.contains("inactiveappcaptchaexception")
+                    || lower.contains("hcaptcha token unavailable")
+                    || lower.contains("unusual activity detected")
                     || lower.contains("free tier access has been disabled")
                     || lower.contains("not enough hours to play")
-                    || lower.contains("hcaptcha token unavailable")
-                    || lower.contains("inactiveappcaptchaexception")
                     || lower.contains("export cancelled")
                     || lower.contains("not enough free storage")
                     || lower.contains("invalid export request")
                     || lower.contains("missing or invalid")
                     || lower.contains("unsupported audio")
                     || lower.contains("invalid character timing")
-                    || lower.contains("does not have complete aligned audio")) return false;
+                    || lower.contains("does not have complete aligned audio")) {
+                ExportLogStore.recordEvent("export_failure_classified_permanent type="
+                        + cause.getClass().getName() + " reason="
+                        + (message == null ? "no-message" : message.replace('\\n', ' ').replace('\\r', ' ')));
+                return false;
+            }
         }
         // Only transient transport/stream failures should consume retry attempts.
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
