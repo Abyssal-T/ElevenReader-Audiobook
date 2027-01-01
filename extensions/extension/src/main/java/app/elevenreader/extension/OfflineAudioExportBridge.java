@@ -217,7 +217,8 @@ public final class OfflineAudioExportBridge {
                     ExportLogStore.recordEvent("normal_playback_chunk_alignment_missing chunkClass="
                             + enrichedChunk.getClass().getName()
                             + " audioType=" + audioType + " audioLength=" + audioLength
-                            + " final=" + finalChunk + " shape=" + describeChunkShape(enrichedChunk));
+                            + " final=" + finalChunk + " shape=" + describeChunkShape(enrichedChunk)
+                            + " payload=" + describeAlignmentlessPayload(enrichedChunk, audioValue));
                     // Some stream implementations emit a terminal control item with no
                     // audio payload or alignment. It is not an audio chunk and must not
                     // invalidate already captured audio.
@@ -358,6 +359,62 @@ public final class OfflineAudioExportBridge {
         } catch (Throwable ignored) {}
         String result = shape.toString();
         return result.length() > 700 ? result.substring(0, 700) : result;
+    }
+
+    /**
+     * Adds non-content diagnostics for audio-bearing events that arrive without text
+     * alignment. Never logs the encoded audio itself: only its encoding shape,
+     * decoded byte count, container signature, moderation flag, and speaker shape.
+     */
+    private static String describeAlignmentlessPayload(Object chunk, Object audioValue) {
+        StringBuilder result = new StringBuilder();
+        Object moderated = safeInvokeNoArg(chunk, "isModeratedText");
+        result.append("moderatedText=").append(moderated == null ? "unknown" : moderated);
+        Object speakers = safeInvokeNoArg(chunk, "getSpeakers");
+        result.append(" speakersType=")
+                .append(speakers == null ? "null" : speakers.getClass().getSimpleName());
+        if (speakers instanceof List) {
+            result.append(" speakersCount=").append(((List<?>) speakers).size());
+        } else if (speakers != null && speakers.getClass().isArray()) {
+            result.append(" speakersCount=").append(java.lang.reflect.Array.getLength(speakers));
+        }
+        if (audioValue instanceof String) {
+            String encoded = (String) audioValue;
+            result.append(" base64Shape=")
+                    .append(encoded.matches("[A-Za-z0-9+/=_\\r\\n-]+")
+                            && encoded.replaceAll("\\s", "").length() % 4 != 1);
+            try {
+                byte[] decoded = Base64.decode(encoded, Base64.DEFAULT);
+                result.append(" decodedBytes=").append(decoded.length)
+                        .append(" audioSignature=").append(describeAudioSignature(decoded));
+            } catch (Throwable decodeFailure) {
+                result.append(" decodeError=").append(decodeFailure.getClass().getSimpleName());
+            }
+        }
+        String value = result.toString();
+        return value.length() > 500 ? value.substring(0, 500) : value;
+    }
+
+    private static String describeAudioSignature(byte[] bytes) {
+        if (bytes == null || bytes.length < 2) return "too-short";
+        if (bytes.length >= 3 && bytes[0] == 'I' && bytes[1] == 'D' && bytes[2] == '3') {
+            return "id3";
+        }
+        int first = bytes[0] & 0xff;
+        int second = bytes[1] & 0xff;
+        if (first == 0xff && (second & 0xe0) == 0xe0) return "mpeg-frame-sync";
+        if (first == 'O' && second == 'g') return "ogg";
+        if (bytes.length >= 4 && first == 'R' && second == 'I'
+                && bytes[2] == 'F' && bytes[3] == 'F') return "riff";
+        return "unknown";
+    }
+
+    private static Object safeInvokeNoArg(Object target, String methodName) {
+        try {
+            return target == null ? null : invokeNoArg(target, methodName);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static void reportExportStage(ExportProgressListener listener, String stage) {
@@ -2364,13 +2421,19 @@ public final class OfflineAudioExportBridge {
                     workerStage = savedPreferences.getString(PREF_UIDT_STAGE, "");
                     workerError = savedPreferences.getString(PREF_UIDT_ERROR, "");
                     long heartbeat = savedPreferences.getLong(PREF_UIDT_HEARTBEAT, 0L);
-                    boolean freshHeartbeat = savedPreferences.getBoolean(PREF_UIDT_RUNNING, false)
+                    boolean terminalState = "FAILED".equals(workerState)
+                            || "PAUSED".equals(workerState) || "COMPLETED".equals(workerState);
+                    boolean freshHeartbeat = "RUNNING".equals(workerState)
+                            && savedPreferences.getBoolean(PREF_UIDT_RUNNING, false)
                             && heartbeat > 0L && System.currentTimeMillis() - heartbeat <= 60_000L;
-                    boolean active = isUserInitiatedExportActive(activity.getApplicationContext(),
-                            savedPreferences, savedPreferences.getInt(PREF_UIDT_JOB_ID, -1));
-                    if (freshHeartbeat) workerState = "RUNNING";
-                    else if (active) workerState = "ENQUEUED";
-                    else if ("RUNNING".equals(workerState) || "ENQUEUED".equals(workerState)) {
+                    boolean active = !terminalState && isUserInitiatedExportActive(
+                            activity.getApplicationContext(), savedPreferences,
+                            savedPreferences.getInt(PREF_UIDT_JOB_ID, -1));
+                    // A stale heartbeat or scheduler record must never mask a terminal
+                    // failure/paused/completed state with a false RUNNING/ENQUEUED label.
+                    if (!terminalState && freshHeartbeat) workerState = "RUNNING";
+                    else if (!terminalState && active) workerState = "ENQUEUED";
+                    else if (!terminalState && ("RUNNING".equals(workerState) || "ENQUEUED".equals(workerState))) {
                         workerState = "INTERRUPTED";
                     }
                 }
