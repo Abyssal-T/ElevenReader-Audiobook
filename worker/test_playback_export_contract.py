@@ -98,6 +98,14 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("PREF_PROCESS_ID, android.os.Process.myPid()", job)
         self.assertIn("PREF_PROCESS_ID, -1", job)
 
+    def test_automatic_schedule_never_clears_a_concurrent_cancel_latch(self):
+        schedule = method_body(self.bridge, "private static void scheduleUserInitiatedExport(")
+        self.assertIn("if (replace) scheduleEditor.putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)", schedule)
+        self.assertIn("boolean saved = scheduleEditor.commit()", schedule)
+        auto_resume = method_body(self.bridge, "private static void tryAutoExport(Activity activity, boolean replaceExisting)")
+        self.assertIn("PREF_UIDT_CANCEL_REQUESTED", auto_resume)
+        self.assertIn("enqueueExportWork(activity.getApplicationContext(), new File(requestPath), workName, replaceExisting)", auto_resume)
+
     def test_saved_audio_can_be_assembled_without_a_live_stream(self):
         run = method_body(self.bridge, "private static Uri runExportRequestInternal(")
         self.assertIn('request.optBoolean("assembleOnly", false)', run)
