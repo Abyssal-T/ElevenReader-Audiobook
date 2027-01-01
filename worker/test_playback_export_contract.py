@@ -40,6 +40,13 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("android.permission.RUN_USER_INITIATED_JOBS", self.patch)
         self.assertIn("app.elevenreader.extension.PlaybackExportJobService", self.patch)
         self.assertIn("android.permission.BIND_JOB_SERVICE", self.patch)
+        self.assertNotIn('ensureService("androidx.work.impl.background.systemjob.SystemJobService")', self.patch)
+        self.assertNotIn('ensureService("androidx.work.impl.foreground.SystemForegroundService")', self.patch)
+        self.assertNotIn('ensureReceiver("androidx.work.impl.utils.ForceStopRunnable', self.patch)
+        cancel = method_body(self.bridge, "private static void cancelLegacyWorkManagerExports(")
+        self.assertIn('worker_class_name = ?', cancel)
+        self.assertIn("PlaybackExportWorker", cancel)
+        self.assertIn('getString("EXTRA_WORK_SPEC_ID")', cancel)
 
     def test_only_one_export_pipeline_can_mutate_shared_checkpoints_at_a_time(self):
         wrapper = method_body(self.bridge, "public static Uri runExportRequest(")
@@ -176,6 +183,8 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertLess(capture.index('setFieldValue(session, "tag", tag)'),
                         capture.index("getNextChunk.invoke(session)"))
         self.assertIn("playback_capture_identity_bound", capture)
+        self.assertNotIn("safeGetQueryParameter", self.bridge)
+        self.assertNotIn("normalizeStreamingUriArgument", self.bridge)
         hook = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
         self.assertLess(hook.index("captureNormalPlaybackStreamConfiguration(session)"),
                         hook.index('findField(session.getClass(), "tag")'))
@@ -239,6 +248,16 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("earlier request", recovery)
         self.assertIn("clearInflightPublication(context, inflightId)", recovery)
         self.assertIn("isMediaStorePublished(context, uri)", recovery)
+
+    def test_export_job_failures_are_terminal_and_system_retries_are_bounded(self):
+        job = (Path(__file__).resolve().parents[1] /
+            "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java").read_text(encoding="utf-8")
+        execute = method_body(job, "private void execute(")
+        self.assertIn("markExportFailed", execute)
+        self.assertIn("jobFinished(parameters, false)", execute)
+        self.assertNotIn("isRetryable", job)
+        self.assertIn('if (attempt > 3)', job)
+        self.assertIn('putInt("uidt_attempt", 0)', self.bridge)
 
     def test_low_storage_pauses_instead_of_retrying_forever(self):
         worker = method_body(self.worker, "private static boolean isPermanentFailure(")
