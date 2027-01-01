@@ -371,7 +371,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("MAX_ALIGNMENT_RETRIES_PER_OFFSET", range_capture)
         self.assertIn("sessionStart = unaligned.offset", range_capture)
         self.assertIn("playback_alignment_retry", range_capture)
-        self.assertIn("unaligned audio was preserved privately", range_capture)
+        self.assertIn("unaligned audio is preserved privately", range_capture)
 
     def test_pending_audio_is_resolved_only_by_matching_aligned_audio_or_verified_chapter(self):
         capture = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
