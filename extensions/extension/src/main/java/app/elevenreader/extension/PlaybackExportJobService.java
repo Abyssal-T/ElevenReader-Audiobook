@@ -91,6 +91,14 @@ public final class PlaybackExportJobService extends JobService {
             CrashLogProvider.recordEvent("uidt_export_job_rejected_missing_request");
             return false;
         }
+        int attempt = preferences.getInt("uidt_attempt", 0) + 1;
+        if (attempt > 3) {
+            OfflineAudioExportBridge.markExportFailed(this,
+                    "Android interrupted this export too many times. Resume it manually.");
+            CrashLogProvider.recordEvent("uidt_export_retry_limit_reached");
+            return false;
+        }
+        preferences.edit().putInt("uidt_attempt", attempt).commit();
         ActiveJob active = new ActiveJob(parameters);
         activeJobs.put(parameters.getJobId(), active);
         preferences.edit().putBoolean(PREF_RUNNING, true)
@@ -129,7 +137,6 @@ public final class PlaybackExportJobService extends JobService {
         JobParameters parameters = active.parameters;
         int jobId = parameters.getJobId();
         SharedPreferences preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        boolean retry = false;
         String terminalState = "COMPLETED";
         String terminalStage = "M4B saved to Downloads";
         try {
@@ -174,16 +181,10 @@ public final class PlaybackExportJobService extends JobService {
                 terminalStage = "Export paused; verified chapters are kept.";
                 preferences.edit().putBoolean(PREF_CANCEL_REQUESTED, true).commit();
                 OfflineAudioExportBridge.markExportPaused(getApplicationContext(), null, null);
-            } else if (isRetryable(failure, message)) {
-                retry = true;
-                terminalState = "RETRYING";
-                terminalStage = "Waiting to resume from verified chapter checkpoints.";
-                CrashLogProvider.recordException("Transient user-initiated audiobook export failure", failure);
             } else {
                 terminalState = "FAILED";
                 terminalStage = "Export failed; verified checkpoints are kept.";
-                preferences.edit().putString(PREF_ERROR, message).commit();
-                OfflineAudioExportBridge.markExportPaused(getApplicationContext(), null, null);
+                OfflineAudioExportBridge.markExportFailed(getApplicationContext(), message);
                 CrashLogProvider.recordException("User-initiated audiobook export failed", failure);
             }
         } finally {
@@ -194,7 +195,7 @@ public final class PlaybackExportJobService extends JobService {
                         .putLong(PREF_HEARTBEAT, 0L).putInt(PREF_PROCESS_ID, -1)
                         .putString(PREF_STATE, terminalState)
                         .putString(PREF_STAGE, terminalStage).commit();
-                jobFinished(parameters, retry);
+                jobFinished(parameters, false);
             }
         }
     }
@@ -327,20 +328,6 @@ public final class PlaybackExportJobService extends JobService {
             }
         }
         return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-    }
-
-    private static boolean isRetryable(Throwable failure, String message) {
-        if (message.contains("not initialized") || message.contains("not available yet")
-                || message.contains("retrying")) return true;
-        if (!(failure instanceof IOException)) return false;
-        String value = message.toLowerCase(java.util.Locale.ROOT);
-        return !(value.contains("drm") || value.contains("invalid") || value.contains("required")
-                || value.contains("select at least") || value.contains("could not create")
-                || value.contains("missing export request") || value.contains("not contiguous")
-                || value.contains("could not save it to downloads") || value.contains("no space left")
-                || value.contains("permission denied") || value.contains("ffmpeg")
-                || value.contains("m4b assembly") || value.contains("overlap")
-                || value.contains("exceeds safety limit") || value.contains("not enough free storage"));
     }
 
     @Override
