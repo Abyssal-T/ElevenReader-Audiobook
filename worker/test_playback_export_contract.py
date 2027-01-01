@@ -205,7 +205,8 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
                       "normal_playback_chunk_capture_session_matched",
                       "normal_playback_chunk_payload_types"):
             self.assertIn(event, capture)
-        self.assertIn("CAPTURE_HOOK_DIAGNOSTICS.getAndIncrement()", self.bridge)
+        self.assertIn("CAPTURE_HOOK_DIAGNOSTICS.add(key)", self.bridge)
+        self.assertIn("Deduplicate by event kind", self.bridge)
         self.assertIn("unsupported audio or alignment value types", capture)
 
     def test_background_capture_is_silent_and_recoverable(self):
