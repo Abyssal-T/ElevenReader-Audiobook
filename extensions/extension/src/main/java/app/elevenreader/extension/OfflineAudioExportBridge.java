@@ -2517,6 +2517,8 @@ public final class OfflineAudioExportBridge {
             int total = 0;
             int damaged = 0;
             long verifiedBytes = 0L;
+            int pendingAlignmentPayloads = 0;
+            long pendingAlignmentBytes = 0L;
             String warning = "";
             String workerState = "Not queued";
             String workerStage = "";
@@ -2587,6 +2589,16 @@ public final class OfflineAudioExportBridge {
                     }
                 }
                 if (bookDirectory != null) {
+                    File pendingAlignmentDirectory = new File(bookDirectory, "pending-unaligned");
+                    File[] pendingAlignmentFiles = pendingAlignmentDirectory.listFiles();
+                    if (pendingAlignmentFiles != null) {
+                        for (File pendingFile : pendingAlignmentFiles) {
+                            if (pendingFile.isFile() && pendingFile.getName().endsWith(".json")) {
+                                pendingAlignmentPayloads++;
+                                pendingAlignmentBytes += Math.max(0L, pendingFile.length());
+                            }
+                        }
+                    }
                     File manifestFile = new File(bookDirectory, "export-manifest.properties");
                     if (manifestFile.isFile()) {
                         Properties manifest = new Properties();
@@ -2661,6 +2673,8 @@ public final class OfflineAudioExportBridge {
             final int chapters = total;
             final int invalid = damaged;
             final long bytes = verifiedBytes;
+            final int pendingPayloadCount = pendingAlignmentPayloads;
+            final long pendingPayloadBytes = pendingAlignmentBytes;
             final String issue = warning;
             final String stateText = workerState;
             final String stageText = workerStage;
@@ -2680,6 +2694,12 @@ public final class OfflineAudioExportBridge {
                             .append("\nDamaged or missing checkpoints: ").append(Math.max(invalid, chapters - verified));
                 } else {
                     message.append("No verified playback-stream chapter checkpoints have been saved for this book and voice yet.");
+                }
+                if (pendingPayloadCount > 0) {
+                    message.append("\nPending unaligned audio preserved for retry: ")
+                            .append(pendingPayloadCount).append(" payload(s) (")
+                            .append(android.text.format.Formatter.formatFileSize(activity, pendingPayloadBytes))
+                            .append(").");
                 }
                 message.append("\n\nNormal playback stream: ")
                         .append(streamingServiceRef == null ? "Not initialized — open the book in the player first." : "Available");
