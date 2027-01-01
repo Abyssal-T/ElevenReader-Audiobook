@@ -13,7 +13,7 @@ See the [GitHub Releases page](https://github.com/Abyssal-T/ElevenReader-Audiobo
 1. Open the book in ElevenReader and choose the voice you want for the audiobook.
 2. Open **Audiobook exporter** in settings, or use the player Download action.
 3. Export all chapters, choose individual chapters, or specify an inclusive chapter range.
-4. A persistent background worker opens an isolated normal-playback stream. It does not play through the visible reader or switch the current chapter.
+4. A persistent Android user-initiated JobScheduler job opens an isolated normal-playback stream. It does not play through the visible reader or switch the current chapter.
 5. As each chapter's aligned audio is generated, the patch saves it and writes a durable checkpoint.
 6. FFmpeg assembles the selected chapter files into an M4B with chapter navigation, metadata, and cover art.
 7. The finished M4B is saved to Android Downloads after the copied byte count and MediaStore publication are verified.
@@ -24,9 +24,9 @@ See the [GitHub Releases page](https://github.com/Abyssal-T/ElevenReader-Audiobo
 - Does not call offline conversion endpoints, poll offline download status, read the native offline audio cache, or use the offline conversion quota.
 - Requires a working ElevenReader account, network access, and the entitlements that apply to ordinary playback.
 - Captures playback MP3 chunks with character alignment and cuts chapter audio at MP3 frame boundaries.
-- Persists requests and chapter checkpoints in app-private storage; WorkManager handles background execution and recovery.
+- Persists the real playback WebSocket base URL and expressiveness from a normal playback session into each export request, then persists chapter checkpoints in app-private storage. Android's user-initiated JobScheduler handles background execution; failed jobs become terminal and system restarts are bounded.
 - Supports large chapter lists, including a 10,000-chapter M4B assembly regression test, without loading a whole audiobook into memory.
 
 ## Validation
 
-CI verifies the patch bundle, MP3 frame indexing, chapter checkpoint logic, and 3,000/10,000-chapter M4B assembly. Physical runtime validation on the Samsung Galaxy S23 Ultra is still required to confirm the ElevenReader WSS hook, silent capture, chapter alignment, process-death recovery, and final playback compatibility.
+CI verifies the patch bundle, MP3 frame indexing, chapter checkpoint logic, and 3,000/10,000-chapter M4B assembly. Physical runtime validation on the Samsung Galaxy S23 Ultra is still required to confirm the ElevenReader WSS URI capture, the exact stream URL and voice-ID request, silent capture, chapter alignment, process-death recovery, and final playback compatibility.
