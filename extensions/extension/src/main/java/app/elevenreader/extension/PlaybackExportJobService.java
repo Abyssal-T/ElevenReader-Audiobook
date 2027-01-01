@@ -349,10 +349,24 @@ public final class PlaybackExportJobService extends JobService {
 
     private void ensureChannel() {
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        boolean notificationsEnabled = manager != null && manager.areNotificationsEnabled();
+        int channelImportance = -1;
         if (manager != null && Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel existing = manager.getNotificationChannel(CHANNEL_ID);
+            if (existing != null) channelImportance = existing.getImportance();
             manager.createNotificationChannel(new NotificationChannel(
                     CHANNEL_ID, "Audiobook export", NotificationManager.IMPORTANCE_LOW));
+            NotificationChannel current = manager.getNotificationChannel(CHANNEL_ID);
+            if (current != null) channelImportance = current.getImportance();
         }
+        boolean postPermissionGranted = Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        ExportLogStore.recordEvent("uidt_notification_environment api=" + Build.VERSION.SDK_INT
+                + " managerAvailable=" + (manager != null)
+                + " notificationsEnabled=" + notificationsEnabled
+                + " postPermissionGranted=" + postPermissionGranted
+                + " channelImportance=" + channelImportance);
     }
 
     private Notification notification(String title, String text, int progress, int total) {
