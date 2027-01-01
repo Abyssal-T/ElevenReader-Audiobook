@@ -107,6 +107,8 @@ public final class OfflineAudioExportBridge {
     private static final String PREF_PAUSED_VOICE_ID = "paused_voice_id";
     private static final String PREF_REQUEST_PATH = "request_path";
     private static final String PREF_WORK_NAME = "work_name";
+    private static final String PREF_LAST_CHECKPOINT_REQUEST = "last_checkpoint_request";
+    private static final String PREF_LAST_CHECKPOINT_WORK_NAME = "last_checkpoint_work_name";
     private static final String PREF_LAST_OUTPUT_URI = "last_output_uri";
     private static final String PREF_LAST_OUTPUT_TITLE = "last_output_title";
     private static final String PREF_LAST_OUTPUT_TIME = "last_output_time";
@@ -770,8 +772,10 @@ public final class OfflineAudioExportBridge {
         private static void resumePendingExport(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
-        String workName = preferences.getString(PREF_WORK_NAME, null);
+        String requestPath = preferences.getString(PREF_REQUEST_PATH,
+                preferences.getString(PREF_LAST_CHECKPOINT_REQUEST, null));
+        String workName = preferences.getString(PREF_WORK_NAME,
+                preferences.getString(PREF_LAST_CHECKPOINT_WORK_NAME, null));
         if (requestPath == null || workName == null || !new File(requestPath).isFile()) {
             showExportStartOptions(activity);
             return;
@@ -1408,6 +1412,13 @@ public final class OfflineAudioExportBridge {
         if (!receiptSaved) throw new IOException("The M4B was published, but its completion receipt could not be saved. Retry to recover the published file without generating it again.");
         cleanupPrivateWorkspace(chapterDirectory, m4b);
         clearPendingExport(context, requestFile);
+        SharedPreferences.Editor savedSelectionCleanup = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit();
+        if (requestFile.getAbsolutePath().equals(
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getString(PREF_LAST_CHECKPOINT_REQUEST, null))) {
+            savedSelectionCleanup.remove(PREF_LAST_CHECKPOINT_REQUEST)
+                    .remove(PREF_LAST_CHECKPOINT_WORK_NAME).apply();
+        }
         requestFile.delete();
         return downloadsUri;
     }
@@ -1863,7 +1874,12 @@ public final class OfflineAudioExportBridge {
                 output.getFD().sync();
             }
             moveReplacing(temporary, requestFile);
-            preferences.edit().putBoolean(PREF_PAUSED, false)
+            preferences.edit().putBoolean(PREF_PENDING, true)
+                    .putString(PREF_REQUEST_PATH, requestPath)
+                    .putString(PREF_WORK_NAME, workName)
+                    .putString(PREF_READ_ID, request.optString("readId", ""))
+                    .putString(PREF_VOICE_ID, request.optString("voiceId", ""))
+                    .putBoolean(PREF_PAUSED, false)
                     .putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
                     .putInt(PREF_UIDT_GENERATION, preferences.getInt(PREF_UIDT_GENERATION, 0) + 1)
                     .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).commit();
@@ -1890,8 +1906,12 @@ public final class OfflineAudioExportBridge {
                 .setMessage("This stops the current request and removes its saved selection. Verified chapter audio is kept, so you can choose a different selection without losing completed work.")
                 .setPositiveButton("Discard selection", (dialog, which) -> {
                     cancelUserInitiatedExport(activity.getApplicationContext());
-                    File request = new File(requestPath);
-                    if (request.isFile()) request.delete();
+                    // Keep the request JSON as the durable handle for its selection.
+                    // It is no longer active, but the saved audio can still be assembled
+                    // or managed after the user chooses a different selection.
+                    String oldWorkName = preferences.getString(PREF_WORK_NAME, null);
+                    preferences.edit().putString(PREF_LAST_CHECKPOINT_REQUEST, requestPath)
+                            .putString(PREF_LAST_CHECKPOINT_WORK_NAME, oldWorkName).commit();
                     clearPendingExport(activity.getApplicationContext());
                     preferences.edit().putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
                             .putBoolean(PREF_UIDT_RUNNING, false)
@@ -1907,7 +1927,8 @@ public final class OfflineAudioExportBridge {
     private static void showSavedChapterManager(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
+        String requestPath = preferences.getString(PREF_REQUEST_PATH,
+                preferences.getString(PREF_LAST_CHECKPOINT_REQUEST, null));
         if (requestPath == null || !new File(requestPath).isFile()) {
             Toast.makeText(activity, "No saved chapter selection is available.", Toast.LENGTH_SHORT).show();
             return;
@@ -2005,7 +2026,8 @@ public final class OfflineAudioExportBridge {
     private static void deleteSavedCheckpoints(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
+        String requestPath = preferences.getString(PREF_REQUEST_PATH,
+                preferences.getString(PREF_LAST_CHECKPOINT_REQUEST, null));
         if (requestPath == null || !new File(requestPath).isFile()) {
             Toast.makeText(activity, "No saved selection is available to delete.", Toast.LENGTH_SHORT).show();
             return;
@@ -2033,7 +2055,14 @@ public final class OfflineAudioExportBridge {
                         }
                         deleteDirectoryTree(book);
                         requestFile.delete();
-                        clearPendingExport(activity.getApplicationContext());
+                        String activePath = preferences.getString(PREF_REQUEST_PATH, null);
+                        SharedPreferences.Editor cleanup = preferences.edit()
+                                .remove(PREF_LAST_CHECKPOINT_REQUEST).remove(PREF_LAST_CHECKPOINT_WORK_NAME);
+                        if (requestPath.equals(activePath)) {
+                            clearPendingExport(activity.getApplicationContext());
+                        } else {
+                            cleanup.apply();
+                        }
                         preferences.edit().putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
                                 .putBoolean(PREF_UIDT_RUNNING, false)
                                 .putString(PREF_UIDT_STATE, "IDLE")
