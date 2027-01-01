@@ -402,6 +402,16 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn('version="${major}.${minor}.$((patch + distance))"', workflow)
         self.assertNotIn("git tag --list 'v[0-9]*' --sort=-v:refname", workflow)
 
+    def test_large_book_playback_progress_does_not_round_to_zero(self):
+        root = Path(__file__).resolve().parents[1]
+        service_path = root / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
+        service = service_path.read_text(encoding="utf-8")
+        execute = method_body(service, "private void execute(")
+        self.assertIn("long tenthsPercent", execute)
+        self.assertIn("captured * 1000L / total", execute)
+        self.assertIn('".0"', execute)
+        self.assertIn('"Generating playback audio " + percentage', execute)
+
     def test_export_status_reports_preserved_unaligned_audio_payloads(self):
         status = method_body(self.bridge, "private static void showExportStatus(")
         self.assertIn('new File(bookDirectory, "pending-unaligned")', status)
