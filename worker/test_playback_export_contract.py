@@ -98,6 +98,23 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("PREF_PROCESS_ID, android.os.Process.myPid()", job)
         self.assertIn("PREF_PROCESS_ID, -1", job)
 
+    def test_saved_audio_can_be_assembled_without_a_live_stream(self):
+        run = method_body(self.bridge, "private static Uri runExportRequestInternal(")
+        self.assertIn('request.optBoolean("assembleOnly", false)', run)
+        self.assertIn("selection, assembleOnly", run)
+        export = method_body(self.bridge, "private static File exportPlaybackBook(")
+        self.assertIn("if (assembleOnly && !missing.isEmpty())", export)
+        self.assertIn("Object isolatedService = missing.isEmpty() ? null", export)
+
+    def test_dashboard_exposes_cancel_assemble_change_selection_and_delete(self):
+        dashboard = method_body(self.bridge, "private static void showExportChoices(")
+        for label in ("Cancel generation", "Assemble saved chapters", "Change selection",
+                      "Delete saved chapter audio"):
+            self.assertIn(label, dashboard)
+        self.assertIn("assembleSavedAudio(activity)", self.bridge)
+        self.assertIn("discardPendingRequest(activity)", self.bridge)
+        self.assertIn("deleteSavedCheckpoints(activity)", self.bridge)
+
     def test_uidt_system_stop_does_not_become_user_cancel(self):
         service_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
         service = service_path.read_text(encoding="utf-8")
