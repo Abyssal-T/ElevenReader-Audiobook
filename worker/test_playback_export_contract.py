@@ -99,6 +99,12 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("PREF_PROCESS_ID, android.os.Process.myPid()", job)
         self.assertIn("PREF_PROCESS_ID, -1", job)
 
+    def test_schedule_and_cancel_are_serialized_and_auto_schedule_obeys_cancel(self):
+        schedule = method_body(self.bridge, "private static synchronized void scheduleUserInitiatedExport(")
+        cancel = method_body(self.bridge, "private static synchronized void cancelUserInitiatedExport(")
+        self.assertIn("uidt_export_auto_schedule_blocked_user_cancel", schedule)
+        self.assertIn("if (!replace && preferences.getBoolean(PREF_UIDT_CANCEL_REQUESTED, false))", schedule)
+        self.assertIn("scheduler.cancel(jobId)", cancel)
     def test_automatic_schedule_never_clears_a_concurrent_cancel_latch(self):
         schedule = method_body(self.bridge, "private static void scheduleUserInitiatedExport(")
         self.assertIn("if (replace) scheduleEditor.putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)", schedule)
