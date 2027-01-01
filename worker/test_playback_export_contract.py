@@ -402,6 +402,14 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn('version="${major}.${minor}.$((patch + distance))"', workflow)
         self.assertNotIn("git tag --list 'v[0-9]*' --sort=-v:refname", workflow)
 
+    def test_release_metadata_commit_rebases_on_latest_main(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/build-latest.yml").read_text(encoding="utf-8")
+        self.assertIn("git clone --filter=blob:none --branch main", workflow)
+        self.assertIn("git rebase origin/main", workflow)
+        self.assertIn("for attempt in 1 2 3 4 5", workflow)
+        self.assertIn("Could not push release metadata after five attempts.", workflow)
+
     def test_large_book_playback_progress_does_not_round_to_zero(self):
         root = Path(__file__).resolve().parents[1]
         service_path = root / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
