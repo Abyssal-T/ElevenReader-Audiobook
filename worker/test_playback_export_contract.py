@@ -356,6 +356,18 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn('if (!terminalState && freshHeartbeat)', status)
         self.assertIn('else if (!terminalState && active)', status)
 
+    def test_capture_failure_preserves_the_underlying_chunk_error(self):
+        capture = method_body(self.bridge, "private static void captureAndExportRange(")
+        self.assertIn('String detail = captureFailure.getMessage()', capture)
+        self.assertIn('": " + detail', capture)
+
+    def test_concurrent_main_pushes_calculate_distinct_release_versions(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/build-latest.yml").read_text(encoding="utf-8")
+        self.assertIn("git describe --tags --long --match 'v[0-9]*' HEAD", workflow)
+        self.assertIn('version="${major}.${minor}.$((patch + distance))"', workflow)
+        self.assertNotIn("git tag --list 'v[0-9]*' --sort=-v:refname", workflow)
+
     def test_export_progress_emits_actionable_stages_and_chapter_checkpoints(self):
         capture = method_body(self.bridge, "private static void captureAndExportRange(")
         for event in ("Preparing chapters", "Connecting playback stream", "Playback stream connected",
