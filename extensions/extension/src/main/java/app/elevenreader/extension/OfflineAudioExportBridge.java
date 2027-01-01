@@ -1167,7 +1167,7 @@ public final class OfflineAudioExportBridge {
         }
     }
 
-    @androidx.annotation.RequiresApi(34)
+    @android.annotation.TargetApi(34)
     private static final class UserInitiatedJobApi34 {
         static JobInfo build(Context context, int jobId, PersistableBundle extras) {
             return new JobInfo.Builder(jobId,
