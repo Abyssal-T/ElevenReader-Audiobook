@@ -322,6 +322,28 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("Deduplicate by event kind", self.bridge)
         self.assertIn("unsupported audio or alignment value types", capture)
 
+    def test_capture_failure_reports_chunk_shape_without_accepting_unaligned_audio(self):
+        capture = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
+        self.assertIn("normal_playback_chunk_alignment_missing chunkClass=", capture)
+        self.assertIn("describeChunkShape(enrichedChunk)", capture)
+        self.assertIn("refusing to save unaligned audio", capture)
+        self.assertIn("normal_playback_terminal_control_chunk_ignored", capture)
+        self.assertIn("audio_chunk_checkpoint_saved", capture)
+        self.assertIn("private static String describeChunkShape(", self.bridge)
+
+    def test_export_progress_emits_actionable_stages_and_chapter_checkpoints(self):
+        capture = method_body(self.bridge, "private static void captureAndExportRange(")
+        for event in ("Preparing chapters", "Connecting playback stream", "Playback stream connected",
+                      "Saved audio chunk", "Building chapter", "Verifying chapter",
+                      "chapter_checkpoint_verified", "All chapters in this range are verified"):
+            self.assertIn(event, capture)
+        self.assertIn("private static void reportExportStage(", self.bridge)
+        self.assertIn('ExportLogStore.recordEvent("export_stage " + stage)', self.bridge)
+        run = method_body(self.bridge, "private static Uri runExportRequestInternal(")
+        self.assertIn("Reading export request and selected chapters", run)
+        self.assertIn("Assembling chapter audio and writing M4B chapter navigation", run)
+        self.assertIn("Saving completed M4B to Downloads/ElevenReader", run)
+
     def test_background_capture_is_silent_and_recoverable(self):
         clone = method_body(self.bridge, "private static Object cloneStreamingService(")
         resolver = method_body(self.bridge, "public static boolean ensurePlaybackServiceAvailable(")
