@@ -2065,7 +2065,6 @@ public final class OfflineAudioExportBridge {
             range.addView(end, new android.widget.LinearLayout.LayoutParams(0,
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             layout.addView(range);
-            layout.addView(selectionControls);
             android.widget.LinearLayout selectionControls = new android.widget.LinearLayout(activity);
             selectionControls.setOrientation(android.widget.LinearLayout.HORIZONTAL);
             android.widget.Button selectAll = new android.widget.Button(activity);
@@ -2086,6 +2085,7 @@ public final class OfflineAudioExportBridge {
             deselectAll.setOnClickListener(v -> {
                 for (int i = 0; i < labels.size(); i++) list.setItemChecked(i, false);
             });
+            layout.addView(selectionControls);
             list.setLayoutParams(new android.widget.LinearLayout.LayoutParams(
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                     (int) (Math.min(420, Math.max(180, chapters.size() * 44)) *
