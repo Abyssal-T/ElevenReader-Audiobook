@@ -347,7 +347,8 @@ val offlineAudioExportPatch = patch(
         val guardedReference = (guardedInstruction as?
             com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)?.reference as?
             com.android.tools.smali.dexlib2.iface.reference.MethodReference
-        require(guardedReference?.definingClass == "Lapp/elevenreader/extension/CrashLogProvider;" &&
+        require(guardedReference != null &&
+            guardedReference.definingClass == "Lapp/elevenreader/extension/CrashLogProvider;" &&
             guardedReference.name == "safeGetQueryParameter" &&
             guardedReference.parameterTypes == listOf("Landroid/net/Uri;", "Ljava/lang/String;") &&
             guardedReference.returnType == "Ljava/lang/String;") {
