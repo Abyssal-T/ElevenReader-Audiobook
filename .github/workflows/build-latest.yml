@@ -349,9 +349,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          git clone --filter=blob:none --no-checkout "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" repo
+          git clone --filter=blob:none --branch main "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" repo
           cd repo
-          git checkout --detach "${GITHUB_SHA}"
+          git checkout main
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           sed -i "s/^version=.*/version=${VERSION}/" gradle.properties
@@ -362,4 +362,21 @@ jobs:
             exit 0
           fi
           git commit -m "chore(release): sync Morphe metadata for v${VERSION} [skip ci]"
-          git push origin HEAD:main
+          # Main may advance while a build is running. Rebase the metadata-only
+          # commit on the latest branch tip and retry the push instead of failing
+          # after the release assets have already been published.
+          for attempt in 1 2 3 4 5; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "main advanced during metadata publish; rebasing attempt ${attempt}/5"
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort || true
+              echo "Could not rebase release metadata on the latest main branch." >&2
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "Could not push release metadata after five attempts." >&2
+          exit 1
