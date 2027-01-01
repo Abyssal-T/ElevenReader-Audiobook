@@ -64,6 +64,22 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("PREF_UIDT_GENERATION", resume)
         self.assertIn("PREF_UIDT_CANCEL_REQUESTED, false", resume)
 
+    def test_explicit_cancel_is_atomic_and_blocks_automatic_requeue(self):
+        auto_resume = method_body(self.bridge, "private static void tryAutoExport(Activity activity, boolean replaceExisting)")
+        self.assertIn("PREF_PAUSED", auto_resume)
+        self.assertIn("PREF_UIDT_CANCEL_REQUESTED", auto_resume)
+        self.assertIn('"PAUSED".equals(preferences.getString(PREF_UIDT_STATE', auto_resume)
+        self.assertIn('"FAILED".equals(preferences.getString(PREF_UIDT_STATE', auto_resume)
+        cancel = method_body(self.bridge, "private static void cancelUserInitiatedExport(")
+        self.assertIn(".putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)", cancel)
+        self.assertIn(".putBoolean(PREF_PAUSED, true)", cancel)
+        self.assertIn(".putString(PREF_UIDT_STATE, \"PAUSED\")", cancel)
+        self.assertIn(".commit()", cancel)
+        self.assertLess(cancel.index(".putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)"),
+                        cancel.index("scheduler.cancel(jobId)"))
+        manual_resume = method_body(self.bridge, "private static void resumePendingExport(")
+        self.assertIn("PREF_UIDT_CANCEL_REQUESTED, false", manual_resume)
+
     def test_uidt_task_manager_stop_is_detected_and_notification_has_cancel_action(self):
         bridge_active = method_body(self.bridge, "private static boolean isUserInitiatedExportActive(")
         self.assertIn("PREF_UIDT_PROCESS_ID", bridge_active)
