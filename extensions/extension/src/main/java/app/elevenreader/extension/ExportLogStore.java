@@ -153,12 +153,21 @@ public final class ExportLogStore {
             values.put(MediaStore.Downloads.IS_PENDING, 1);
             Uri uri = activity.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
             if (uri == null) throw new IOException("Could not create Downloads log file.");
-            try (FileInputStream input = new FileInputStream(source);
-                 java.io.OutputStream output = activity.getContentResolver().openOutputStream(uri, "w")) {
+            try (java.io.OutputStream output = activity.getContentResolver().openOutputStream(uri, "w")) {
                 if (output == null) throw new IOException("Could not open Downloads log file.");
                 byte[] buffer = new byte[32768];
-                int count;
-                while ((count = input.read(buffer)) >= 0) if (count > 0) output.write(buffer, 0, count);
+                File rotated = new File(source.getParentFile(), FILE_NAME + ".1");
+                if (rotated.isFile()) {
+                    try (FileInputStream input = new FileInputStream(rotated)) {
+                        int count;
+                        while ((count = input.read(buffer)) >= 0) if (count > 0) output.write(buffer, 0, count);
+                    }
+                }
+                try (FileInputStream input = new FileInputStream(source)) {
+                    int count;
+                    while ((count = input.read(buffer)) >= 0) if (count > 0) output.write(buffer, 0, count);
+                }
+                output.flush();
             }
             ContentValues ready = new ContentValues();
             ready.put(MediaStore.Downloads.IS_PENDING, 0);
