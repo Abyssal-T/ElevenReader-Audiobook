@@ -3834,20 +3834,27 @@ public final class OfflineAudioExportBridge {
 
                 int fromChar = (int) (overlapStart - chunk.position);
                 int toChar = (int) (overlapEnd - chunk.position);
-                long fromTimeMs = alignedBoundaryMs(alignment, durations, fromChar);
-                long toTimeMs = alignedBoundaryMs(alignment, durations, toChar);
-                // Optional start timestamps can collapse a real interval in some stream chunks.
-                // Retry using the required per-character durations before failing the chapter.
-                if (toTimeMs <= fromTimeMs) {
-                    fromTimeMs = alignedDurationMs(durations, 0, fromChar);
-                    toTimeMs = alignedDurationMs(durations, 0, toChar);
+                // If every character in this stream chunk belongs to this chapter, no
+                // character-level timestamps are needed: preserve the complete MP3 payload.
+                // This safely handles ElevenReader chunks whose timing arrays are all zero.
+                boolean wholeChunk = overlapStart == chunk.position && overlapEnd == chunkEnd;
+                long fromTimeMs = 0L;
+                long toTimeMs = 0L;
+                if (!wholeChunk) {
+                    fromTimeMs = alignedBoundaryMs(alignment, durations, fromChar);
+                    toTimeMs = alignedBoundaryMs(alignment, durations, toChar);
+                    // Optional start timestamps can collapse a real interval in some stream chunks.
+                    // Retry using the required per-character durations before failing the chapter.
+                    if (toTimeMs <= fromTimeMs) {
+                        fromTimeMs = alignedDurationMs(durations, 0, fromChar);
+                        toTimeMs = alignedDurationMs(durations, 0, toChar);
+                    }
+                    if (toTimeMs <= fromTimeMs) {
+                        throw new IOException("Cannot split a chapter boundary inside " + chunk.file.getName()
+                                + ": character timestamps and durations do not advance "
+                                + "(chars " + fromChar + "–" + toChar + ").");
+                    }
                 }
-                if (toTimeMs <= fromTimeMs) {
-                    throw new IOException("Character durations do not advance the audio interval in "
-                            + chunk.file.getName() + " (chars " + fromChar + "–" + toChar
-                            + ", fromMs=" + fromTimeMs + ", toMs=" + toTimeMs + ").");
-                }
-                chapterDurationMs = Math.addExact(chapterDurationMs, toTimeMs - fromTimeMs);
                 String payload = json.optString("audio", "");
                 if (payload.trim().isEmpty()) {
                     throw new IOException("Audio payload is missing in " + chunk.file.getName());
@@ -3864,13 +3871,19 @@ public final class OfflineAudioExportBridge {
 
                 Mp3FrameIndex frameIndex = Mp3FrameIndex.parse(audio);
                 int fromByte = frameIndex.byteOffsetAtMillis(fromTimeMs);
-                int toByte = toChar >= chars.length()
+                int toByte = wholeChunk || toChar >= chars.length()
                         ? frameIndex.dataEnd()
                         : frameIndex.byteOffsetAtMillis(toTimeMs);
                 if (fromByte < 0 || toByte > audio.length || toByte <= fromByte) {
                     throw new IOException("Could not trim MP3 frames at chapter boundary in " + chunk.file.getName());
                 }
                 output.write(audio, fromByte, toByte - fromByte);
+                long segmentDurationMs = wholeChunk
+                        ? frameIndex.durationMicros() / 1000L : toTimeMs - fromTimeMs;
+                if (segmentDurationMs <= 0L) {
+                    throw new IOException("MP3 segment has no measurable duration in " + chunk.file.getName());
+                }
+                chapterDurationMs = Math.addExact(chapterDurationMs, segmentDurationMs);
                 written++;
                 coveredUntil = overlapEnd;
                 if (coveredUntil >= chapter.end) break;
