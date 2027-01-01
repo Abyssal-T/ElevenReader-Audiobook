@@ -2903,7 +2903,7 @@ public final class OfflineAudioExportBridge {
             String expressiveness = streamPreferences.getString(PREF_STREAM_EXPRESSIVENESS, null);
             return exportPlaybackBook(context, readId, voiceId, wsBase, expressiveness, title, author, narrator,
                     language, genre, publicationDate, description, coverUrl, chapters,
-                    outputDirectory, progressListener, cancelSignal, selection, false);
+                    outputDirectory, progressListener, cancelSignal, selection, false, "all");
         } catch (IOException | JSONException failure) {
             throw failure;
         } catch (ReflectiveOperationException | ClassCastException failure) {
