@@ -1349,13 +1349,16 @@ public final class OfflineAudioExportBridge {
         File outputDirectory = new File(context.getFilesDir(), "elevenreader-exports");
         String wsBase = request.optString("wsBase", "");
         String expressiveness = request.optString("expressiveness", null);
-        if (wsBase.isEmpty()) throw new IOException("Please play the book once first, then retry the export.");
+        boolean assembleOnly = request.optBoolean("assembleOnly", false);
+        if (wsBase.isEmpty() && !assembleOnly) {
+            throw new IOException("Please play the book once first, then retry the export.");
+        }
         File chapterDirectory = exportPlaybackBook(context, readId, voiceId, wsBase, expressiveness, title,
                 request.optString("author", ""), request.optString("narrator", ""),
                 request.optString("language", ""), request.optString("genre", ""),
                 request.optString("publicationDate", ""), request.optString("description", ""),
                 request.optString("coverUrl", ""), chapters, outputDirectory,
-                progressListener, cancelSignal, selection);
+                progressListener, cancelSignal, selection, assembleOnly);
         if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
         String selectionKey = request.optString("selectionKey", "all");
         String outputBase = safeBookName(title) + "-" + safeBookName(readId) + "-"
@@ -2554,7 +2557,7 @@ public final class OfflineAudioExportBridge {
             String expressiveness = streamPreferences.getString(PREF_STREAM_EXPRESSIVENESS, null);
             return exportPlaybackBook(context, readId, voiceId, wsBase, expressiveness, title, author, narrator,
                     language, genre, publicationDate, description, coverUrl, chapters,
-                    outputDirectory, progressListener, cancelSignal, selection);
+                    outputDirectory, progressListener, cancelSignal, selection, false);
         } catch (IOException | JSONException failure) {
             throw failure;
         } catch (ReflectiveOperationException | ClassCastException failure) {
@@ -2567,7 +2570,7 @@ public final class OfflineAudioExportBridge {
             String author, String narrator, String language, String genre,
             String publicationDate, String description, String coverUrl,
             JSONArray chapters, File outputDirectory, ExportProgressListener progressListener,
-            AtomicBoolean cancelSignal, ExportSelection selection
+            AtomicBoolean cancelSignal, ExportSelection selection, boolean assembleOnly
     ) throws IOException, JSONException {
         if (context == null || readId == null || voiceId == null
                 || bookTitle == null || bookTitle.trim().isEmpty()) {
@@ -2575,9 +2578,6 @@ public final class OfflineAudioExportBridge {
         }
         requireSafeSegment(readId, "readId");
         requireSafeSegment(voiceId, "voiceId");
-        if (wsBase == null || wsBase.trim().isEmpty()) {
-            throw new IOException("Please play the book once first, then retry the export.");
-        }
         if (chapters == null || chapters.length() < 1 || chapters.length() > MAX_CHAPTERS) {
             throw new IOException("Invalid chapter list.");
         }
@@ -2640,7 +2640,19 @@ public final class OfflineAudioExportBridge {
         }
         if (progressListener != null) progressListener.onProgress(completed.size(), rows.size());
 
-        Object isolatedService = cloneStreamingService(streamingServiceRef, context);
+        if (assembleOnly && !missing.isEmpty()) {
+            throw new IOException("Assemble saved audio requires every selected chapter to have a verified checkpoint. "
+                    + missing.size() + " chapter(s) still need generation; your saved audio has not been changed.");
+        }
+        if (!missing.isEmpty()) {
+            if (wsBase == null || wsBase.trim().isEmpty()) {
+                throw new IOException("Saved audio is incomplete. Play the book once before generating missing chapters.");
+            }
+            if (streamingServiceRef == null) {
+                throw new IOException("ElevenReader's normal playback service is not initialized. Open the book in the player and retry.");
+            }
+        }
+        Object isolatedService = missing.isEmpty() ? null : cloneStreamingService(streamingServiceRef, context);
         List<ChapterRow> group = new ArrayList<>();
         int groupNumber = 0;
         for (int missingIndex = 0; missingIndex <= missing.size(); missingIndex++) {
