@@ -1,9 +1,8 @@
 name: Build latest Morphe bundle
 
-# Superseded commits should not consume runner time or publish stale bundles.
-concurrency:
-  group: elevenreader-morphe-v3-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+# Let each commit run its tests/build independently. A slow regression-test job
+# must not hold the newest commit at the workflow level. Release publication is
+# serialized separately below so version tags and assets cannot race.
 
 on:
   push:
@@ -275,6 +274,11 @@ jobs:
     name: Publish verified release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [test, build]
+    # Keep release/tag creation sequential while allowing test/build jobs from
+    # newer commits to start immediately.
+    concurrency:
+      group: elevenreader-morphe-publish-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
