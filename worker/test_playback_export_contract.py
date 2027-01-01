@@ -152,7 +152,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
 
     def test_player_download_actions_route_to_exporter(self):
         body = method_body(self.bridge, "public static Object dispatchDownloadAction(")
-        self.assertIn("beginExport", body)
+        self.assertIn("showExportStartOptions", body)
         self.assertIn("cancelExport", body)
         self.assertIn("invokeOriginalCallback", body)
         self.assertIn("RETRY_DOWNLOAD", body)
