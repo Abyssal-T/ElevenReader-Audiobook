@@ -84,6 +84,7 @@ public final class OfflineAudioExportBridge {
     private static final long MAX_CAPTURE_SESSION_CHARS = 40_000L;
     private static volatile Object currentReadMeta;
     private static volatile Object streamingServiceRef;
+    private static volatile String lastPersistedPlaybackConfig;
     private static final Map<String, CaptureState> ACTIVE_STREAM_CAPTURES =
             Collections.synchronizedMap(new HashMap<>());
     private static final Set<String> CAPTURE_HOOK_DIAGNOSTICS =
@@ -899,6 +900,8 @@ public final class OfflineAudioExportBridge {
             }
             if (readId == null || readId.trim().isEmpty()) readId = readIdOf(currentReadMeta);
             if (readId == null || readId.trim().isEmpty()) return;
+            String configKey = readId + "|" + wsBase + "|" + String.valueOf(expressiveness);
+            if (configKey.equals(lastPersistedPlaybackConfig)) return;
             SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             SharedPreferences.Editor editor = preferences.edit()
                     .putString(PREF_STREAM_WS_BASE, wsBase)
@@ -909,12 +912,13 @@ public final class OfflineAudioExportBridge {
                 editor.putString(PREF_STREAM_EXPRESSIVENESS, expressiveness);
             }
             if (editor.commit()) {
+                lastPersistedPlaybackConfig = configKey;
                 CrashLogProvider.recordEvent("normal_playback_stream_config_saved scheme="
                         + normalizedScheme + " expressiveness_present="
                         + (expressiveness != null && !expressiveness.isEmpty()));
             }
         } catch (Throwable failure) {
-            CrashLogProvider.recordEvent("normal_playback_stream_config_capture_failed="
+            recordCaptureHookDiagnostic("normal_playback_stream_config_capture_failed="
                     + failure.getClass().getSimpleName());
         }
     }
