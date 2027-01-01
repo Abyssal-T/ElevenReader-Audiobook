@@ -518,6 +518,27 @@ public final class CrashLogProvider {
     }
 
 
+    /**
+     * Safe replacement for Uri.getQueryParameter at ElevenReader's voice-ID helper.
+     * Opaque URIs have no query component; Android throws for getQueryParameter()
+     * on them. Returning null preserves the helper's normal "parameter absent"
+     * branch without inventing a URL or terminating the playback/export process.
+     */
+    public static String safeGetQueryParameter(Uri uri, String key) {
+        if (uri == null || key == null) return null;
+        try {
+            if (!uri.isHierarchical()) {
+                append("streaming_uri_query_skipped reason=opaque_uri");
+                inspectStreamingUriArgument(uri);
+                return null;
+            }
+            return uri.getQueryParameter(key);
+        } catch (Throwable failure) {
+            append("streaming_uri_query_failed type=" + failure.getClass().getSimpleName());
+            return null;
+        }
+    }
+
     /** Describe an opaque URI payload without recording any payload characters or values. */
     private static String opaquePayloadShape(String value) {
         if (value == null || value.isEmpty()) return "empty";
