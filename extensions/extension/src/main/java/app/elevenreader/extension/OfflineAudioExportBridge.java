@@ -3715,7 +3715,7 @@ public final class OfflineAudioExportBridge {
             int chunks = json.getInt("chunkCount");
             String digest = json.getString("sha256").toLowerCase(Locale.ROOT);
             long durationMs = json.getLong("durationMs");
-            if (index != row.index || !title.equals(row.title)
+            if (!title.equals(row.title)
                     || fileName.isEmpty() || !fileName.equals(new File(fileName).getName())
                     || fileName.contains("\\") || bytes <= 0 || chunks <= 0
                     || !digest.matches("[0-9a-f]{64}") || durationMs <= 0) return null;
