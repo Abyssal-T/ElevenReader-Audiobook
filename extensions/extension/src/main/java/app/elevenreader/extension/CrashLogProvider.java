@@ -20,6 +20,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -225,17 +226,30 @@ public final class CrashLogProvider {
 
         android.widget.Button clear = new android.widget.Button(activity);
         clear.setText("Clear all log history");
-        clear.setOnClickListener(v -> confirmClearLog(activity));
+        clear.setOnClickListener(v -> confirmClearLog(activity, () -> {
+            visible.setLength(0);
+            nextOffset[0] = logFile != null && logFile.isFile() ? logFile.length() : 0L;
+            visible.append(readLogRange(0L, nextOffset[0]));
+            logText.setText(visible.toString());
+            loadOlder.setEnabled(false);
+            loadOlder.setText("Beginning of log");
+        }));
         content.addView(clear);
 
         new AlertDialog.Builder(activity)
                 .setTitle("ElevenReader debug log")
                 .setView(content)
-                .setPositiveButton("Copy visible text", (dialog, which) -> {
+                .setPositiveButton("Copy full .txt", (dialog, which) -> {
                     ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
                     if (clipboard != null) {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("ElevenReader debug log", visible.toString()));
-                        Toast.makeText(activity, "Visible log text copied", Toast.LENGTH_SHORT).show();
+                        try {
+                            clipboard.setPrimaryClip(ClipData.newPlainText(
+                                    "ElevenReader debug log", readCompleteLogHistory()));
+                            Toast.makeText(activity, "Complete log history copied", Toast.LENGTH_SHORT).show();
+                        } catch (Throwable failure) {
+                            Toast.makeText(activity, "Unable to copy full log: "
+                                    + failure.getClass().getSimpleName(), Toast.LENGTH_LONG).show();
+                        }
                     }
                 })
                 .setNeutralButton("Save full .txt", (dialog, which) -> shareLog(activity))
@@ -243,13 +257,14 @@ public final class CrashLogProvider {
                 .show();
     }
 
-    private static void confirmClearLog(Activity activity) {
+    private static void confirmClearLog(Activity activity, Runnable onCleared) {
         new AlertDialog.Builder(activity)
                 .setTitle("Clear diagnostic log?")
                 .setMessage("This deletes the current log and all rotated log history. New logging will continue.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Clear", (dialog, which) -> {
                     if (clearAllLogs()) {
+                        if (onCleared != null) onCleared.run();
                         Toast.makeText(activity, "Diagnostic log cleared", Toast.LENGTH_SHORT).show();
                     } else {
                         Toast.makeText(activity, "Unable to clear diagnostic log", Toast.LENGTH_LONG).show();
@@ -258,9 +273,19 @@ public final class CrashLogProvider {
     }
 
     private static boolean clearAllLogs() {
+        Thread capture = logcatThread;
+        java.lang.Process process = logcatProcess;
+        if (process != null) {
+            try { process.destroy(); } catch (Throwable ignored) {}
+        }
+        if (capture != null && capture != Thread.currentThread()) {
+            try { capture.join(750L); } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        boolean success = true;
         synchronized (LOCK) {
             if (logFile == null) return false;
-            boolean success = true;
             for (int i = 1; i <= MAX_LOG_BACKUPS; i++) {
                 File backup = new File(logFile.getParentFile(), logFile.getName() + "." + i);
                 if (backup.exists() && !backup.delete()) success = false;
@@ -273,7 +298,18 @@ public final class CrashLogProvider {
                 Log.e(TAG, "Unable to clear diagnostic log", failure);
                 success = false;
             }
-            return success;
+        }
+        logcatThread = null;
+        startLogcatCapture();
+        return success;
+    }
+
+    /** Read rotated history oldest-first and the current log under one append lock. */
+    private static String readCompleteLogHistory() throws java.io.IOException {
+        synchronized (LOCK) {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            copyCompleteLogHistory(output);
+            return output.toString("UTF-8");
         }
     }
 
@@ -344,8 +380,10 @@ public final class CrashLogProvider {
 
             try (OutputStream output = resolver.openOutputStream(uri, "w")) {
                 if (output == null) throw new IllegalStateException("Downloads provider returned no output stream.");
-                copyCompleteLogHistory(output);
-                output.flush();
+                synchronized (LOCK) {
+                    copyCompleteLogHistory(output);
+                    output.flush();
+                }
             }
 
             ContentValues ready = new ContentValues();
