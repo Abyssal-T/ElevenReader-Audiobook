@@ -1101,6 +1101,11 @@ public final class OfflineAudioExportBridge {
         cancelLegacyWorkManagerExports(context);
     }
 
+    /** Early-startup entry point used before any persisted legacy job can run. */
+    public static void cancelLegacyWorkManagerJobs(Context context) {
+        cancelLegacyWorkManagerExports(context == null ? null : context.getApplicationContext());
+    }
+
     /**
      * Cancel only old WorkManager jobs created by this patch. WorkManager's
      * database maps our worker class to its scheduled job IDs; other
