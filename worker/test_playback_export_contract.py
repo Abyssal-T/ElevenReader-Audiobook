@@ -364,7 +364,8 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("new UnalignedAudioChunkException(offset, audioHash, audioLength)", capture)
         persist = method_body(self.bridge, "private static String persistPendingUnalignedChunk(")
         for token in ("pending-unaligned", "audioSha256", "MAX_PENDING_ALIGNMENT_BYTES",
-                      "no audio was discarded", "output.getFD().sync()"):
+                      "refusing to continue rather than dropping this payload", "output.getFD().sync()",
+                      "if (temporary.exists()) temporary.delete()"):
             self.assertIn(token, persist + self.bridge)
         range_capture = method_body(self.bridge, "private static void captureAndExportRange(")
         self.assertIn("MAX_ALIGNMENT_RETRIES_PER_OFFSET", range_capture)
