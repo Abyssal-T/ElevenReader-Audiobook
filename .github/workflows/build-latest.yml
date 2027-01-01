@@ -2,7 +2,7 @@ name: Build latest Morphe bundle
 
 # Superseded commits should not consume runner time or publish stale bundles.
 concurrency:
-  group: elevenreader-morphe-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: elevenreader-morphe-v2-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 on:
