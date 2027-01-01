@@ -187,6 +187,16 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
                         capture.index("getNextChunk.invoke(session)"))
         self.assertIn("playback_capture_identity_bound", capture)
 
+    def test_capture_hook_exposes_session_binding_and_payload_type_failures(self):
+        capture = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
+        for event in ("normal_playback_chunk_hook_seen", "normal_playback_chunk_session_tag_missing",
+                      "normal_playback_chunk_session_tag_unregistered",
+                      "normal_playback_chunk_capture_session_matched",
+                      "normal_playback_chunk_payload_types"):
+            self.assertIn(event, capture)
+        self.assertIn("CAPTURE_HOOK_DIAGNOSTICS.getAndIncrement()", self.bridge)
+        self.assertIn("unsupported audio or alignment value types", capture)
+
     def test_background_capture_is_silent_and_recoverable(self):
         clone = method_body(self.bridge, "private static Object cloneStreamingService(")
         resolver = method_body(self.bridge, "public static boolean ensurePlaybackServiceAvailable(")
