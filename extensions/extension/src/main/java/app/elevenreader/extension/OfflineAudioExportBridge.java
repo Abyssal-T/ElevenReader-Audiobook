@@ -3704,54 +3704,43 @@ public final class OfflineAudioExportBridge {
     }
 
     private static ChapterResult verifyChapterSidecar(File directory, ChapterRow row) throws IOException {
-        File sidecar = chapterSidecarFile(directory, row.index);
-        if (!sidecar.isFile()) return null;
-        try {
-            JSONObject json = new JSONObject(readUtf8(sidecar));
-            int index = json.getInt("index");
-            String title = json.getString("title");
-            String fileName = json.getString("fileName");
-            long bytes = json.getLong("bytes");
-            int chunks = json.getInt("chunkCount");
-            String digest = json.getString("sha256").toLowerCase(Locale.ROOT);
-            long durationMs = json.getLong("durationMs");
-            if (!title.equals(row.title)
-                    || fileName.isEmpty() || !fileName.equals(new File(fileName).getName())
-                    || fileName.contains("\\") || bytes <= 0 || chunks <= 0
-                    || !digest.matches("[0-9a-f]{64}") || durationMs <= 0) return null;
-            File file = new File(directory, fileName);
-            if (!file.getCanonicalFile().toPath().startsWith(directory.getCanonicalFile().toPath())
-                    || !file.isFile() || file.length() != bytes || !digest.equals(sha256(file))) return null;
-            return new ChapterResult(index, title, file, bytes, chunks, digest, durationMs);
-        } catch (JSONException | RuntimeException failure) {
-            // Older partial-selection checkpoints may use compact selection indices.
-            // The manager maps those checkpoints back to the source chapter by title;
-            // assembly performs the same title-based recovery below.
-        }
+        if (directory == null || !directory.isDirectory() || row == null) return null;
+        // A compact saved-selection index is not necessarily the source-book index.
+        // Do not stop when the source-index sidecar is absent or has a different title:
+        // inspect every durable sidecar and match the chapter identity by title, then
+        // validate the referenced audio's canonical path, byte count, and SHA-256.
         File[] candidates = directory.listFiles((parent, name) ->
                 name.matches("chapter-[0-9]{5}\\.meta\\.json"));
-        if (candidates == null) return null;
+        if (candidates == null || candidates.length == 0) return null;
         Arrays.sort(candidates, Comparator.comparing(File::getName));
         for (File candidate : candidates) {
             try {
                 JSONObject json = new JSONObject(readUtf8(candidate));
-                if (!row.title.equals(json.optString("title", ""))) continue;
+                String title = json.getString("title");
+                if (!row.title.equals(title)) continue;
+                int index = json.getInt("index");
                 String fileName = json.getString("fileName");
                 long bytes = json.getLong("bytes");
                 int chunks = json.getInt("chunkCount");
                 String digest = json.getString("sha256").toLowerCase(Locale.ROOT);
                 long durationMs = json.getLong("durationMs");
+                if (fileName.isEmpty() || !fileName.equals(new File(fileName).getName())
+                        || fileName.contains("\\\\") || bytes <= 0 || chunks <= 0
+                        || !digest.matches("[0-9a-f]{64}") || durationMs <= 0) continue;
                 File file = new File(directory, fileName);
-                if (fileName.equals(file.getName()) && bytes > 0 && chunks > 0 && durationMs > 0
-                        && digest.matches("[0-9a-f]{64}") && file.isFile() && file.length() == bytes
-                        && digest.equals(sha256(file))
-                        && file.getCanonicalFile().toPath().startsWith(directory.getCanonicalFile().toPath())) {
-                    return new ChapterResult(json.getInt("index"), row.title, file, bytes, chunks, digest, durationMs);
-                }
-            } catch (JSONException | RuntimeException ignored) {
-                // Continue looking for a matching durable sidecar.
+                if (!file.getCanonicalFile().toPath().startsWith(directory.getCanonicalFile().toPath())
+                        || !file.isFile() || file.length() != bytes || !digest.equals(sha256(file))) continue;
+                ExportLogStore.recordEvent("saved_checkpoint_sidecar_verified sourceIndex="
+                        + row.index + " sidecar=" + candidate.getName() + " storedIndex=" + index
+                        + " bytes=" + bytes);
+                return new ChapterResult(index, title, file, bytes, chunks, digest, durationMs);
+            } catch (JSONException | RuntimeException failure) {
+                ExportLogStore.recordEvent("saved_checkpoint_sidecar_rejected sidecar="
+                        + candidate.getName() + " reason=" + failure.getClass().getSimpleName());
             }
         }
+        ExportLogStore.recordEvent("saved_checkpoint_sidecar_not_found sourceIndex="
+                + row.index + " titleHash=" + sha256(row.title.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         return null;
     }
 
