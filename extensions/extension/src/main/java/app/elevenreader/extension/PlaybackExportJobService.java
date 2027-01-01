@@ -187,7 +187,9 @@ public final class PlaybackExportJobService extends JobService {
                 OfflineAudioExportBridge.markExportPaused(getApplicationContext(), null, null);
             } else {
                 terminalState = "FAILED";
-                terminalStage = "Export failed; verified checkpoints are kept.";
+                String failedAtStage = preferences.getString(PREF_STAGE, "Unknown export step");
+                terminalStage = "Failed during " + failedAtStage + "; verified checkpoints are kept.";
+                ExportLogStore.recordEvent("export_failed_at_stage " + failedAtStage);
                 OfflineAudioExportBridge.markExportFailed(getApplicationContext(), message);
                 ExportLogStore.recordException("User-initiated audiobook export failed", failure);
             }
