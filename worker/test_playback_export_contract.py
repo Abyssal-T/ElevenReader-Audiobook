@@ -241,6 +241,13 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertFalse(worker.exists())
         self.assertIn("cancelLegacyWorkManagerExports", self.bridge)
 
+    def test_background_job_extras_do_not_carry_book_metadata(self):
+        schedule = method_body(self.bridge, "private static void scheduleUserInitiatedExport(")
+        self.assertIn('extras.putString(UIDT_KEY_REQUEST_PATH, requestFile.getAbsolutePath())', schedule)
+        self.assertIn('extras.putString(UIDT_KEY_WORK_NAME, workName)', schedule)
+        self.assertNotIn('extras.putString("chapters"', schedule)
+        self.assertIn('request.toString().getBytes("UTF-8")', self.bridge)
+
     def test_export_job_failures_are_terminal_and_system_retries_are_bounded(self):
         job = (Path(__file__).resolve().parents[1] /
             "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java").read_text(encoding="utf-8")
