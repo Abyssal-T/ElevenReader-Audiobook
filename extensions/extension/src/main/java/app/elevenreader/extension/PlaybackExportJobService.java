@@ -149,6 +149,7 @@ public final class PlaybackExportJobService extends JobService {
                 throw new IOException("ElevenReader playback service is not available yet; retrying.");
             }
             JSONObject request = new JSONObject(readRequest(requestPath));
+            final long[] lastProgressTenths = {-1L};
             Uri output = OfflineAudioExportBridge.runExportRequest(
                     getApplicationContext(), new File(requestPath), new OfflineAudioExportBridge.ExportProgressListener() {
                         @Override public void onProgress(int completed, int total) {
@@ -167,6 +168,11 @@ public final class PlaybackExportJobService extends JobService {
                                     : Math.min(1000L, captured * 1000L / total);
                             String percentage = (tenthsPercent / 10L) + "."
                                     + (tenthsPercent % 10L) + "%";
+                            if (lastProgressTenths[0] != tenthsPercent) {
+                                lastProgressTenths[0] = tenthsPercent;
+                                ExportLogStore.recordEvent("playback_capture_progress captured="
+                                        + captured + " total=" + total + " percent=" + percentage);
+                            }
                             updateStage(active, "Generating playback audio " + percentage,
                                     (int) tenthsPercent, 1000);
                         }
