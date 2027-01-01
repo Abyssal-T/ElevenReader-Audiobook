@@ -124,6 +124,13 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("PREF_LAST_CHECKPOINT_WORK_NAME", assemble)
         manager = method_body(self.bridge, "private static void showSavedChapterManager(")
         self.assertIn("PREF_LAST_CHECKPOINT_REQUEST", manager)
+    def test_saved_selection_controls_remain_visible_after_discard(self):
+        dashboard = method_body(self.bridge, "private static void showExportChoices(")
+        self.assertIn("PREF_LAST_CHECKPOINT_REQUEST", dashboard)
+        self.assertIn("hasSavedSelection", dashboard)
+        self.assertIn("if (hasSavedSelection)", dashboard)
+        self.assertIn("Assemble saved chapters", dashboard)
+        self.assertIn("Manage saved chapters", dashboard)
     def test_dashboard_exposes_cancel_assemble_change_selection_and_delete(self):
         dashboard = method_body(self.bridge, "private static void showExportChoices(")
         for label in ("Cancel generation", "Assemble saved chapters", "Change selection",
