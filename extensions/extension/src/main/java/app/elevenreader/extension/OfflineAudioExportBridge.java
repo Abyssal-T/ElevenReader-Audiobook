@@ -1067,12 +1067,16 @@ public final class OfflineAudioExportBridge {
      * ElevenReader audio is generated through a user-requested network WSS session,
      * so this job is explicitly user initiated and requires an active network.
      */
-    private static void scheduleUserInitiatedExport(Context context, File requestFile,
+    private static synchronized void scheduleUserInitiatedExport(Context context, File requestFile,
                                                      String workName, boolean replace) throws IOException {
         if (Build.VERSION.SDK_INT < 34) throw new IOException("User-initiated transfer jobs require Android 14 or newer.");
         JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         if (scheduler == null) throw new IOException("Android JobScheduler is unavailable.");
         SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (!replace && preferences.getBoolean(PREF_UIDT_CANCEL_REQUESTED, false)) {
+            ExportLogStore.recordEvent("uidt_export_auto_schedule_blocked_user_cancel");
+            throw new IOException("This export was cancelled. Choose Resume to start it again.");
+        }
         int generation = preferences.getInt(PREF_UIDT_GENERATION, 0);
         int jobId = 10000 + ((requestFile.getName().hashCode()
                 ^ (generation * 0x9e3779b9)) & 0x3fffffff);
@@ -1115,7 +1119,7 @@ public final class OfflineAudioExportBridge {
         ExportLogStore.recordEvent("uidt_export_job_scheduled id=" + jobId);
     }
 
-    private static void cancelUserInitiatedExport(Context context) {
+    private static synchronized void cancelUserInitiatedExport(Context context) {
         if (context == null) return;
         SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         int jobId = preferences.getInt(PREF_UIDT_JOB_ID, -1);
