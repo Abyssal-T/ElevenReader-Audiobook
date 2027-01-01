@@ -12,7 +12,12 @@ import app.morphe.patcher.patch.resourceXml
 import app.morphe.patcher.patch.listApkEntries
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference
 import app.morphe.patches.all.misc.extension.sharedExtensionPatch
+import app.elevenreader.extension.CrashLogProviderPatchContract
 
 private const val EXPORT_BRIDGE =
     "Lapp/elevenreader/extension/OfflineAudioExportBridge;"
@@ -290,23 +295,43 @@ val offlineAudioExportPatch = patch(
         }
         val uriQueryInstruction = streamingUriMethod.implementation!!.instructions
             .elementAt(uriQueryCallIndex)
-        val uriReceiverRegister = when (uriQueryInstruction) {
+        val safeQueryMethod = ImmutableMethodReference(
+            "Lapp/elevenreader/extension/CrashLogProvider;",
+            "safeGetQueryParameter",
+            listOf("Landroid/net/Uri;", "Ljava/lang/String;"),
+            "Ljava/lang/String;"
+        )
+        val implementation = streamingUriMethod.implementation
+            ?: error("ensureVoiceIdQueryParam has no mutable DEX implementation.")
+        when (uriQueryInstruction) {
             is FiveRegisterInstruction -> {
-                require(uriQueryInstruction.registerCount > 0) {
-                    "Uri.getQueryParameter has no receiver register."
+                require(uriQueryInstruction.registerCount >= 2) {
+                    "Uri.getQueryParameter is missing its URI or key register."
                 }
-                uriQueryInstruction.registerC
+                implementation.replaceInstruction(
+                    uriQueryCallIndex,
+                    BuilderInstruction35c(
+                        Opcode.INVOKE_STATIC, 2,
+                        uriQueryInstruction.registerC, uriQueryInstruction.registerD,
+                        0, 0, 0, safeQueryMethod
+                    )
+                )
             }
-            is RegisterRangeInstruction -> uriQueryInstruction.startRegister
+            is RegisterRangeInstruction -> {
+                require(uriQueryInstruction.registerCount >= 2) {
+                    "Uri.getQueryParameter range invoke is missing its URI or key register."
+                }
+                implementation.replaceInstruction(
+                    uriQueryCallIndex,
+                    BuilderInstruction3rc(
+                        Opcode.INVOKE_STATIC_RANGE,
+                        uriQueryInstruction.startRegister, 2, safeQueryMethod
+                    )
+                )
+            }
             else -> error("Unsupported DEX invoke format for Uri.getQueryParameter.")
         }
-        streamingUriMethod.addInstructions(
-            uriQueryCallIndex,
-            """
-                invoke-static { v$uriReceiverRegister }, $CRASH_LOGGER->normalizeStreamingUriArgument(Ljava/lang/Object;)Landroid/net/Uri;
-                move-result-object v$uriReceiverRegister
-            """
-        )
+        CrashLogProviderPatchContract.requireSafeUriCallReplacement(implementation, uriQueryCallIndex)
 
         // Capture enriched MP3 + character-alignment events only for the tagged,
         // patch-owned streaming sessions. Ordinary player streams are untouched.
