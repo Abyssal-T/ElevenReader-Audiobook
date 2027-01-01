@@ -525,9 +525,14 @@ public final class CrashLogProvider {
      * branch without inventing a URL or terminating the playback/export process.
      */
     public static String safeGetQueryParameter(Uri uri, String key) {
-        if (uri == null || key == null) return null;
+        if (uri == null || key == null) {
+            append("streaming_uri_query_guard invoked valid_arguments=false");
+            return null;
+        }
         try {
-            if (!uri.isHierarchical()) {
+            boolean hierarchical = uri.isHierarchical();
+            append("streaming_uri_query_guard invoked hierarchical=" + hierarchical);
+            if (!hierarchical) {
                 append("streaming_uri_query_skipped reason=opaque_uri");
                 inspectStreamingUriArgument(uri);
                 return null;
