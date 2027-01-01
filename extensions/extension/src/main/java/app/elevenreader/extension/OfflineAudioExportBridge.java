@@ -2348,6 +2348,9 @@ public final class OfflineAudioExportBridge {
             if (!directory.toPath().startsWith(root.toPath())) throw new IOException("Invalid checkpoint directory.");
             File[] sidecars = directory.listFiles((parent, name) ->
                     name.matches("chapter-[0-9]{5}\\.meta\\.json"));
+            ExportLogStore.recordEvent("saved_chapter_manager_source key=" + safeLogValue(key)
+                    + " directoryExists=" + directory.isDirectory()
+                    + " sidecarCount=" + (sidecars == null ? -1 : sidecars.length));
             List<File> validSidecars = new ArrayList<>();
             List<File> audioFiles = new ArrayList<>();
             List<Integer> chapterIndices = new ArrayList<>();
@@ -3398,8 +3401,15 @@ public final class OfflineAudioExportBridge {
         if (!bookDirectory.isDirectory() && !bookDirectory.mkdirs()) {
             throw new IOException("Could not create the book checkpoint directory.");
         }
-        if (assembleOnly && !sourceBookDirectory.isDirectory()) {
-            throw new IOException("The saved chapter checkpoint directory no longer exists.");
+        if (assembleOnly) {
+            File[] sourceSidecars = sourceBookDirectory.listFiles((parent, name) ->
+                    name.matches("chapter-[0-9]{5}\\.meta\\.json"));
+            ExportLogStore.recordEvent("m4b_saved_source_resolved key=" + safeLogValue(sourceKey)
+                    + " directoryExists=" + sourceBookDirectory.isDirectory()
+                    + " sidecarCount=" + (sourceSidecars == null ? -1 : sourceSidecars.length));
+            if (!sourceBookDirectory.isDirectory()) {
+                throw new IOException("The saved chapter checkpoint directory no longer exists.");
+            }
         }
         cleanupStaleCaptureDirectories(bookDirectory);
         downloadCover(context, coverUrl, bookDirectory);
