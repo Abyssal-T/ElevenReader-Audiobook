@@ -17,7 +17,7 @@ permissions:
 jobs:
   # CPU-heavy Python/FFmpeg regression tests run alongside the Gradle build.
   test:
-    name: Worker and large-book regression tests
+    name: Assembler and large-book regression tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -162,11 +162,10 @@ jobs:
           required = {
               b"app/elevenreader/extension/PlaybackExportJobService": "Android 14+ user-initiated job service",
               b"app/elevenreader/extension/PlaybackExportCancelReceiver": "export notification cancel receiver",
-              b"app/elevenreader/extension/PlaybackExportWorker": "legacy WorkManager fallback worker",
               b"app/elevenreader/extension/M4bAssembler": "M4B assembler",
               b"app/elevenreader/extension/OfflineAudioExportBridge": "playback export bridge",
-              b"inspectStreamingUriArgument": "credential-safe streaming URI diagnostic probe",
-              b"androidx/work/WorkManager": "WorkManager runtime",
+              b"captureNormalPlaybackStreamConfiguration": "normal playback stream URI capture",
+              b"cancelLegacyWorkManagerExports": "legacy export job cancellation",
               b"com/arthenica/ffmpegkit/FFmpegKit": "FFmpegKit runtime",
           }
 
