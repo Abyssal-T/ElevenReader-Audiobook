@@ -748,7 +748,15 @@ public final class OfflineAudioExportBridge {
         if (activity == null || activity.isFinishing() || streamingServiceRef == null) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         reconcileInterruptedUserInitiatedExport(activity.getApplicationContext(), preferences);
-        if (!preferences.getBoolean(PREF_PENDING, false) || preferences.getBoolean(PREF_PAUSED, false)) return;
+        // Automatic lifecycle recovery must never override an explicit user cancel or
+        // a failed request. Only the Resume action clears this latch.
+        if (!preferences.getBoolean(PREF_PENDING, false)
+                || preferences.getBoolean(PREF_PAUSED, false)
+                || preferences.getBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
+                || "PAUSED".equals(preferences.getString(PREF_UIDT_STATE, ""))
+                || "FAILED".equals(preferences.getString(PREF_UIDT_STATE, ""))) {
+            return;
+        }
         String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
         String workName = preferences.getString(PREF_WORK_NAME, null);
         if (requestPath == null || workName == null || !new File(requestPath).isFile()) return;
@@ -1088,7 +1096,12 @@ public final class OfflineAudioExportBridge {
         SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         int jobId = preferences.getInt(PREF_UIDT_JOB_ID, -1);
         if (Build.VERSION.SDK_INT >= 34) {
+            // Persist the user pause and scheduler cancellation latch atomically.
+            // Previously PREF_PAUSED was written by a second caller after cancelling
+            // JobScheduler; an Activity resume in that gap could enqueue the same
+            // request and clear uidt_cancel_requested again.
             preferences.edit().putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
+                    .putBoolean(PREF_PAUSED, true)
                     .putBoolean(PREF_UIDT_RUNNING, false)
                     .putLong(PREF_UIDT_HEARTBEAT, 0L)
                     .putInt(PREF_UIDT_PROCESS_ID, -1)
@@ -1267,8 +1280,15 @@ public final class OfflineAudioExportBridge {
         if (activity == null) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         cancelUserInitiatedExport(activity.getApplicationContext());
-        preferences.edit().putBoolean(PREF_PAUSED, true).apply();
-        Toast.makeText(activity, "Export cancellation requested. Completed chapter checkpoints are kept.", Toast.LENGTH_LONG).show();
+        preferences.edit().putBoolean(PREF_PAUSED, true)
+                .putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
+                .putBoolean(PREF_UIDT_RUNNING, false)
+                .putLong(PREF_UIDT_HEARTBEAT, 0L)
+                .putString(PREF_UIDT_STATE, "PAUSED")
+                .putString(PREF_UIDT_STAGE, "Export paused; verified chapters are kept.")
+                .commit();
+        ExportLogStore.recordEvent("uidt_export_cancel_requested_from_dashboard");
+        Toast.makeText(activity, "Export stopped. Completed chapter checkpoints are kept; it will not restart until you choose Resume.", Toast.LENGTH_LONG).show();
     }
 
     public static Uri runExportRequest(Context context, File requestFile,
