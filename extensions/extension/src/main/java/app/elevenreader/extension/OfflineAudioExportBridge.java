@@ -20,6 +20,8 @@ import android.provider.MediaStore;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.Resources;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.util.Base64;
 import android.util.Log;
 import android.widget.Toast;
@@ -1049,31 +1051,73 @@ public final class OfflineAudioExportBridge {
     }
 
     private static void cancelUserInitiatedExport(Context context) {
-        if (context == null || Build.VERSION.SDK_INT < 34) return;
+        if (context == null) return;
         SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         int jobId = preferences.getInt(PREF_UIDT_JOB_ID, -1);
-        preferences.edit().putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
-                .putBoolean(PREF_UIDT_RUNNING, false)
-                .putLong(PREF_UIDT_HEARTBEAT, 0L)
-                .putInt(PREF_UIDT_PROCESS_ID, -1)
-                .putString(PREF_UIDT_STATE, "PAUSED")
-                .putString(PREF_UIDT_STAGE, "Export paused; verified chapters are kept.")
-                .commit();
-        JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        if (scheduler != null) {
-            if (jobId >= 0) scheduler.cancel(jobId);
-            // Cancel every persisted generation of this patch's service, not
-            // merely the newest ID stored in preferences.
-            try {
-                List<JobInfo> pending = scheduler.getAllPendingJobs();
-                ComponentName ownedService = new ComponentName(context, PlaybackExportJobService.class);
-                for (JobInfo info : pending) {
-                    if (ownedService.equals(info.getService())) scheduler.cancel(info.getId());
+        if (Build.VERSION.SDK_INT >= 34) {
+            preferences.edit().putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
+                    .putBoolean(PREF_UIDT_RUNNING, false)
+                    .putLong(PREF_UIDT_HEARTBEAT, 0L)
+                    .putInt(PREF_UIDT_PROCESS_ID, -1)
+                    .putString(PREF_UIDT_STATE, "PAUSED")
+                    .putString(PREF_UIDT_STAGE, "Export paused; verified chapters are kept.")
+                    .commit();
+            JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (scheduler != null) {
+                if (jobId >= 0) scheduler.cancel(jobId);
+                try {
+                    List<JobInfo> pending = scheduler.getAllPendingJobs();
+                    ComponentName ownedService = new ComponentName(context, PlaybackExportJobService.class);
+                    for (JobInfo info : pending) {
+                        if (ownedService.equals(info.getService())) scheduler.cancel(info.getId());
+                    }
+                } catch (Throwable failure) {
+                    CrashLogProvider.recordEvent("uidt_export_legacy_job_cancel_failed="
+                            + failure.getClass().getSimpleName());
                 }
-            } catch (Throwable failure) {
-                CrashLogProvider.recordEvent("uidt_export_legacy_job_cancel_failed="
-                        + failure.getClass().getSimpleName());
             }
+        }
+        cancelLegacyWorkManagerExports(context);
+    }
+
+    /**
+     * Cancel only old WorkManager jobs created by this patch. WorkManager's
+     * database maps our worker class to its scheduled job IDs; other
+     * ElevenReader WorkManager tasks are deliberately left untouched.
+     */
+    private static void cancelLegacyWorkManagerExports(Context context) {
+        try {
+            File databaseFile = context.getDatabasePath("androidx.work.workdb");
+            if (databaseFile == null || !databaseFile.isFile()) return;
+            Set<String> exportWorkIds = new HashSet<>();
+            SQLiteDatabase database = SQLiteDatabase.openDatabase(
+                    databaseFile.getAbsolutePath(), null, SQLiteDatabase.OPEN_READONLY);
+            try {
+                try (Cursor cursor = database.rawQuery(
+                        "SELECT id FROM WorkSpec WHERE worker_class_name = ?",
+                        new String[]{"app.elevenreader.extension.PlaybackExportWorker"})) {
+                    while (cursor.moveToNext()) exportWorkIds.add(cursor.getString(0));
+                }
+            } finally {
+                database.close();
+            }
+            if (exportWorkIds.isEmpty()) return;
+            JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (scheduler == null) return;
+            for (JobInfo info : scheduler.getAllPendingJobs()) {
+                ComponentName service = info.getService();
+                if (service == null || !"androidx.work.impl.background.systemjob.SystemJobService"
+                        .equals(service.getClassName())) continue;
+                String workSpecId = info.getExtras() == null
+                        ? null : info.getExtras().getString("EXTRA_WORK_SPEC_ID");
+                if (workSpecId != null && exportWorkIds.contains(workSpecId)) {
+                    scheduler.cancel(info.getId());
+                    CrashLogProvider.recordEvent("legacy_workmanager_export_job_cancelled");
+                }
+            }
+        } catch (Throwable failure) {
+            CrashLogProvider.recordEvent("legacy_workmanager_export_cancel_failed="
+                    + failure.getClass().getSimpleName());
         }
     }
 
@@ -1180,7 +1224,6 @@ public final class OfflineAudioExportBridge {
     public static void cancelExport(Activity activity) {
         if (activity == null) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String workName = preferences.getString(PREF_WORK_NAME, null);
         cancelUserInitiatedExport(activity.getApplicationContext());
         preferences.edit().putBoolean(PREF_PAUSED, true).apply();
         Toast.makeText(activity, "Export cancellation requested. Completed chapter checkpoints are kept.", Toast.LENGTH_LONG).show();
