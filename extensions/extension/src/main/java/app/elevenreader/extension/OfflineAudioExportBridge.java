@@ -3836,8 +3836,16 @@ public final class OfflineAudioExportBridge {
                 int toChar = (int) (overlapEnd - chunk.position);
                 long fromTimeMs = alignedBoundaryMs(alignment, durations, fromChar);
                 long toTimeMs = alignedBoundaryMs(alignment, durations, toChar);
+                // Optional start timestamps can collapse a real interval in some stream chunks.
+                // Retry using the required per-character durations before failing the chapter.
                 if (toTimeMs <= fromTimeMs) {
-                    throw new IOException("Character start times are not increasing in " + chunk.file.getName());
+                    fromTimeMs = alignedDurationMs(durations, 0, fromChar);
+                    toTimeMs = alignedDurationMs(durations, 0, toChar);
+                }
+                if (toTimeMs <= fromTimeMs) {
+                    throw new IOException("Character durations do not advance the audio interval in "
+                            + chunk.file.getName() + " (chars " + fromChar + "–" + toChar
+                            + ", fromMs=" + fromTimeMs + ", toMs=" + toTimeMs + ").");
                 }
                 chapterDurationMs = Math.addExact(chapterDurationMs, toTimeMs - fromTimeMs);
                 String payload = json.optString("audio", "");
@@ -3920,13 +3928,17 @@ public final class OfflineAudioExportBridge {
         if (starts != null && starts.length() == durations.length() && starts.length() > 0) {
             try {
                 long previous = -1L;
+                long previousDuration = 0L;
                 for (int i = 0; i < starts.length(); i++) {
                     long start = starts.getLong(i);
                     long duration = durations.getLong(i);
-                    if (start < 0L || duration < 0L || (i > 0 && start < previous)) {
-                        throw new JSONException("Non-monotonic character start times.");
+                    if (start < 0L || duration < 0L
+                            || (i > 0 && start < previous)
+                            || (i > 0 && previousDuration > 0L && start == previous)) {
+                        throw new JSONException("Non-advancing character start times.");
                     }
                     previous = start;
+                    previousDuration = duration;
                 }
                 if (charIndex < starts.length()) return starts.getLong(charIndex);
                 return Math.addExact(starts.getLong(starts.length() - 1),
