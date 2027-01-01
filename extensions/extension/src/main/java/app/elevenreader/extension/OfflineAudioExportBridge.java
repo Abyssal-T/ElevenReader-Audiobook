@@ -1450,6 +1450,9 @@ public final class OfflineAudioExportBridge {
         String stage = preferences.getString(PREF_UIDT_STAGE, "");
         String title = preferences.getString(PREF_LAST_OUTPUT_TITLE, "");
         String lastOutput = preferences.getString(PREF_LAST_OUTPUT_URI, null);
+        String savedSelectionPath = preferences.getString(PREF_REQUEST_PATH,
+                preferences.getString(PREF_LAST_CHECKPOINT_REQUEST, null));
+        boolean hasSavedSelection = savedSelectionPath != null && new File(savedSelectionPath).isFile();
 
         android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
         android.widget.LinearLayout panel = new android.widget.LinearLayout(activity);
@@ -1510,10 +1513,12 @@ public final class OfflineAudioExportBridge {
         if (pending) {
             addDashboardAction(activity, panel, "Cancel generation", "Stop the active job and keep every verified chapter checkpoint.", "Ⅱ",
                     () -> cancelExport(activity));
-            addDashboardAction(activity, panel, "Assemble saved chapters", "Build one M4B from verified saved audio without generating it again.", "♫",
-                    () -> assembleSavedAudio(activity));
             addDashboardAction(activity, panel, "Change selection", "Discard the current request but keep completed chapter audio.", "↻",
                     () -> discardPendingRequest(activity));
+        }
+        if (hasSavedSelection) {
+            addDashboardAction(activity, panel, "Assemble saved chapters", "Build one M4B from verified saved audio without generating it again.", "♫",
+                    () -> assembleSavedAudio(activity));
             addDashboardAction(activity, panel, "Manage saved chapters", "Inspect verified chapter files and delete individual chapters.", "☷",
                     () -> showSavedChapterManager(activity));
             addDashboardAction(activity, panel, "Delete saved chapter audio", "Permanently delete the checkpoints for this selection.", "⌫",
@@ -2036,7 +2041,10 @@ public final class OfflineAudioExportBridge {
                 .setMessage("This permanently deletes the verified chapter audio for the current selection. It does not delete any M4B already saved in Downloads.")
                 .setPositiveButton("Delete saved audio", (dialog, which) -> {
                     try {
-                        cancelUserInitiatedExport(activity.getApplicationContext());
+                        String currentRequestPath = preferences.getString(PREF_REQUEST_PATH, null);
+                        if (requestPath.equals(currentRequestPath)) {
+                            cancelUserInitiatedExport(activity.getApplicationContext());
+                        }
                         File requestFile = new File(requestPath).getCanonicalFile();
                         File requestRoot = new File(activity.getFilesDir(), "elevenreader-export-requests").getCanonicalFile();
                         if (!requestFile.toPath().startsWith(requestRoot.toPath())) {
