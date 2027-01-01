@@ -2266,7 +2266,8 @@ public final class OfflineAudioExportBridge {
         JSONObject request = new JSONObject(sourceRequest.toString());
         request.put("requestId", UUID.randomUUID().toString());
         request.put("selectedChapterIndices", selected);
-        request.put("checkpointSelectionKey", sourceRequest.optString("selectionKey", "all"));
+        request.put("checkpointSelectionKey", sourceRequest.optString("checkpointSelectionKey",
+                sourceRequest.optString("selectionKey", "all")));
         request.put("selectionKey", "saved-" + subsetKey);
         request.put("assembleOnly", true);
         File requestDirectory = new File(activity.getFilesDir(), "elevenreader-export-requests");
