@@ -104,7 +104,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         service = service_path.read_text(encoding="utf-8")
         self.assertIn("extends JobService", service)
         self.assertIn("setNotification", service)
-        self.assertIn("jobFinished(parameters, retry)", service)
+        self.assertIn("jobFinished(parameters, false)", service)
         self.assertIn("return reschedule;", service)
         self.assertIn("runExportRequest(", service)
         self.assertIn("PREF_HEARTBEAT", service)
