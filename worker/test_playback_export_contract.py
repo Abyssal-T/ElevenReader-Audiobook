@@ -499,15 +499,30 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertNotIn('extras.putString("chapters"', schedule)
         self.assertIn('request.toString().getBytes("UTF-8")', self.bridge)
 
-    def test_export_job_failures_are_terminal_and_system_retries_are_bounded(self):
+    def test_export_job_failures_retry_transient_errors_with_bounded_attempts(self):
         job = (Path(__file__).resolve().parents[1] /
             "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java").read_text(encoding="utf-8")
         execute = method_body(job, "private void execute(")
         self.assertIn("markExportFailed", execute)
-        self.assertIn("jobFinished(parameters, false)", execute)
-        self.assertNotIn("isRetryable", job)
+        self.assertIn("jobFinished(parameters, retryScheduled)", execute)
+        self.assertIn("isRetryableExportFailure(failure)", execute)
         self.assertIn('if (attempt > 3)', job)
+        self.assertIn('attempt < 3', job)
+        self.assertIn("export_auto_retry_scheduled", job)
+        self.assertIn("SocketTimeoutException", job)
+        self.assertIn("export cancelled", job)
         self.assertIn('putInt("uidt_attempt", 0)', self.bridge)
+
+    def test_capture_bottleneck_metrics_measure_idle_receive_and_disk_persist_time(self):
+        capture = method_body(self.bridge, "private static void captureAndExportRange(")
+        hook = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
+        for metric in ("idleWaitMs", "getNextChunkMs", "persistMs", "charsPerMinute",
+                       "idlePercent", "receivePercent", "persistPercent",
+                       "playback_bottleneck_sample"):
+            self.assertIn(metric, capture)
+        self.assertIn("totalPersistMs", hook)
+        self.assertIn("totalPersistBytes", hook)
+        self.assertIn("playback_capture_window_complete", capture)
 
     def test_m4b_storage_preflight_preserves_source_quality(self):
         self.assertIn("requireStorageSpace(output.getParentFile(), totalDurationMs)", self.assembler)
