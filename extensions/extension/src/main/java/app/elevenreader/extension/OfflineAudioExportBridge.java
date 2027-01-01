@@ -84,6 +84,8 @@ public final class OfflineAudioExportBridge {
     private static volatile Object streamingServiceRef;
     private static final Map<String, CaptureState> ACTIVE_STREAM_CAPTURES =
             Collections.synchronizedMap(new HashMap<>());
+    private static final java.util.concurrent.atomic.AtomicInteger CAPTURE_HOOK_DIAGNOSTICS =
+            new java.util.concurrent.atomic.AtomicInteger();
     private static volatile WeakReference<Activity> activityReference = new WeakReference<>(null);
     private static volatile boolean lifecycleCallbacksRegistered;
     private static volatile boolean autoExportPending;
@@ -172,19 +174,30 @@ public final class OfflineAudioExportBridge {
      * original player collector continues.
      */
     public static void captureEnrichedAudioChunk(Object collector, Object enrichedChunk) {
+        recordCaptureHookDiagnostic("normal_playback_chunk_hook_seen");
         if (collector == null || enrichedChunk == null) return;
         CaptureState state = null;
         try {
             Field ownerField = findField(collector.getClass(), "this$0");
             ownerField.setAccessible(true);
             Object session = ownerField.get(collector);
-            if (session == null) return;
+            if (session == null) {
+                recordCaptureHookDiagnostic("normal_playback_chunk_session_missing");
+                return;
+            }
             Field tagField = findField(session.getClass(), "tag");
             tagField.setAccessible(true);
             Object tagValue = tagField.get(session);
-            if (tagValue == null) return;
+            if (tagValue == null) {
+                recordCaptureHookDiagnostic("normal_playback_chunk_session_tag_missing");
+                return;
+            }
             state = ACTIVE_STREAM_CAPTURES.get(tagValue.toString());
-            if (state == null) return;
+            if (state == null) {
+                recordCaptureHookDiagnostic("normal_playback_chunk_session_tag_unregistered");
+                return;
+            }
+            recordCaptureHookDiagnostic("normal_playback_chunk_capture_session_matched");
 
             synchronized (state) {
                 if (state.failure != null || state.nextPosition >= state.endPosition) return;
@@ -194,7 +207,11 @@ public final class OfflineAudioExportBridge {
                 Object audioValue = invokeNoArg(enrichedChunk, "getAudio");
                 if (!(charsValue instanceof List) || !(durationsValue instanceof List)
                         || !(audioValue instanceof String)) {
-                    throw new IOException("Playback chunk is missing MP3 or character alignment.");
+                    recordCaptureHookDiagnostic("normal_playback_chunk_payload_types chars="
+                            + (charsValue == null ? "null" : charsValue.getClass().getSimpleName())
+                            + " durations=" + (durationsValue == null ? "null" : durationsValue.getClass().getSimpleName())
+                            + " audio=" + (audioValue == null ? "null" : audioValue.getClass().getSimpleName()));
+                    throw new IOException("Playback chunk has unsupported audio or alignment value types.");
                 }
                 List<?> chars = (List<?>) charsValue;
                 List<?> durations = (List<?>) durationsValue;
@@ -254,6 +271,14 @@ public final class OfflineAudioExportBridge {
             CrashLogProvider.recordEvent("normal_playback_chunk_capture_failed="
                     + failure.getClass().getSimpleName());
             Log.e("ElevenReaderExport", "Could not persist normal playback audio chunk", failure);
+        }
+    }
+
+    private static void recordCaptureHookDiagnostic(String event) {
+        // The normal player emits many chunks. Keep diagnostics bounded while
+        // making the first hook/session handoff failures observable.
+        if (CAPTURE_HOOK_DIAGNOSTICS.getAndIncrement() < 20) {
+            CrashLogProvider.recordEvent(event);
         }
     }
 
