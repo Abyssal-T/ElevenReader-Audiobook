@@ -1032,6 +1032,7 @@ public final class OfflineAudioExportBridge {
                 .putInt(PREF_UIDT_PROCESS_ID, -1)
                 .putString(PREF_UIDT_STATE, "ENQUEUED")
                 .putString(PREF_UIDT_STAGE, "Waiting for network")
+                .putInt("uidt_attempt", 0)
                 .remove(PREF_UIDT_ERROR)
                 .commit();
         if (!saved) throw new IOException("Could not persist the user-initiated export job.");
@@ -1059,7 +1060,37 @@ public final class OfflineAudioExportBridge {
                 .putString(PREF_UIDT_STAGE, "Export paused; verified chapters are kept.")
                 .commit();
         JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        if (scheduler != null && jobId >= 0) scheduler.cancel(jobId);
+        if (scheduler != null) {
+            if (jobId >= 0) scheduler.cancel(jobId);
+            // Cancel every persisted generation of this patch's service, not
+            // merely the newest ID stored in preferences.
+            try {
+                List<JobInfo> pending = scheduler.getAllPendingJobs();
+                ComponentName ownedService = new ComponentName(context, PlaybackExportJobService.class);
+                for (JobInfo info : pending) {
+                    if (ownedService.equals(info.getService())) scheduler.cancel(info.getId());
+                }
+            } catch (Throwable failure) {
+                CrashLogProvider.recordEvent("uidt_export_legacy_job_cancel_failed="
+                        + failure.getClass().getSimpleName());
+            }
+        }
+    }
+
+    public static void markExportFailed(Context context, String message) {
+        if (context == null) return;
+        String safeMessage = message == null || message.trim().isEmpty()
+                ? "Audiobook export failed." : message;
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(PREF_PAUSED, true)
+                .putBoolean(PREF_UIDT_RUNNING, false)
+                .putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
+                .putLong(PREF_UIDT_HEARTBEAT, 0L)
+                .putInt(PREF_UIDT_PROCESS_ID, -1)
+                .putString(PREF_UIDT_STATE, "FAILED")
+                .putString(PREF_UIDT_STAGE, "Export failed; verified chapter checkpoints are kept.")
+                .putString(PREF_UIDT_ERROR, safeMessage)
+                .commit();
     }
 
     @androidx.annotation.RequiresApi(34)
