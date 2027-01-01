@@ -537,6 +537,16 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("frameIndex.byteOffsetAtMillis(fromTimeMs)", chapter)
         self.assertIn("frameIndex.byteOffsetAtMillis(toTimeMs)", chapter)
 
+    def test_collapsed_optional_start_times_fall_back_to_character_durations(self):
+        chapter = method_body(self.bridge, "private static ChapterResult exportChapter(")
+        self.assertIn("if (toTimeMs <= fromTimeMs)", chapter)
+        self.assertIn("fromTimeMs = alignedDurationMs(durations, 0, fromChar)", chapter)
+        self.assertIn("toTimeMs = alignedDurationMs(durations, 0, toChar)", chapter)
+        self.assertIn("Character durations do not advance the audio interval", chapter)
+        boundary = method_body(self.bridge, "private static long alignedBoundaryMs(")
+        self.assertIn("previousDuration > 0L && start == previous", boundary)
+        self.assertIn("Non-advancing character start times.", boundary)
+
     def test_chapters_are_checkpointed_incrementally(self):
         capture = method_body(self.bridge, "private static void captureAndExportRange(")
         self.assertIn("exportChapter", capture)
