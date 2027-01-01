@@ -160,7 +160,21 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("discardPendingRequest(activity)", self.bridge)
         self.assertIn("deleteSavedCheckpoints(activity)", self.bridge)
 
-    def test_saved_chapter_subset_assembly_reindexes_verified_checkpoints(self):\n        manager = method_body(self.bridge, "private static void showSavedChapterManager(")\n        self.assertIn("CHOICE_MODE_MULTIPLE", manager)\n        self.assertIn("Assemble selected", manager)\n        self.assertIn("selected.add(chapterIndices.get(i))", manager)\n        start = method_body(self.bridge, "private static void startSavedAudioAssembly(")\n        self.assertIn("checkpointSelectionKey", start)\n        self.assertIn("selectedChapterIndices", start)\n        export = method_body(self.bridge, "private static File exportPlaybackBook(")\n        self.assertIn("row.sourceIndex", export)\n        self.assertIn("sourceBookDirectory", export)\n        self.assertIn("new ChapterResult(row.index, row.title, target", export)\n        self.assertIn("if (!assembleOnly && streamingServiceRef == null)", export)\n    def test_uidt_system_stop_does_not_become_user_cancel(self):
+    def test_saved_chapter_subset_assembly_reindexes_verified_checkpoints(self):
+        manager = method_body(self.bridge, "private static void showSavedChapterManager(")
+        self.assertIn("CHOICE_MODE_MULTIPLE", manager)
+        self.assertIn("Assemble selected", manager)
+        self.assertIn("selected.add(chapterIndices.get(i))", manager)
+        start = method_body(self.bridge, "private static void startSavedAudioAssembly(")
+        self.assertIn("checkpointSelectionKey", start)
+        self.assertIn("selectedChapterIndices", start)
+        export = method_body(self.bridge, "private static File exportPlaybackBook(")
+        self.assertIn("row.sourceIndex", export)
+        self.assertIn("sourceBookDirectory", export)
+        self.assertIn("new ChapterResult(row.index, row.title, target", export)
+        self.assertIn("if (!assembleOnly && streamingServiceRef == null)", export)
+
+    def test_uidt_system_stop_does_not_become_user_cancel(self):
         service_path = Path(__file__).resolve().parents[1] / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportJobService.java"
         service = service_path.read_text(encoding="utf-8")
         stopped = method_body(service, "public boolean onStopJob(")
