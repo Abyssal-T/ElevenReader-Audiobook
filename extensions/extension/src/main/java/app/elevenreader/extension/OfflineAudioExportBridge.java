@@ -1103,7 +1103,7 @@ public final class OfflineAudioExportBridge {
 
     /** Early-startup entry point used before any persisted legacy job can run. */
     public static void cancelLegacyWorkManagerJobs(Context context) {
-        cancelLegacyWorkManagerExports(context == null ? null : context.getApplicationContext());
+        cancelLegacyWorkManagerExports(context);
     }
 
     /**
