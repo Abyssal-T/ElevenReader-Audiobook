@@ -537,12 +537,20 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("frameIndex.byteOffsetAtMillis(fromTimeMs)", chapter)
         self.assertIn("frameIndex.byteOffsetAtMillis(toTimeMs)", chapter)
 
+    def test_zero_timing_is_allowed_only_when_chunk_belongs_to_one_chapter(self):
+        chapter = method_body(self.bridge, "private static ChapterResult exportChapter(")
+        self.assertIn("boolean wholeChunk = overlapStart == chunk.position && overlapEnd == chunkEnd", chapter)
+        self.assertIn("if (!wholeChunk)", chapter)
+        self.assertIn("Cannot split a chapter boundary inside", chapter)
+        self.assertIn("wholeChunk || toChar >= chars.length()", chapter)
+        self.assertIn("frameIndex.durationMicros() / 1000L", chapter)
+        self.assertIn("segmentDurationMs <= 0L", chapter)
+
     def test_collapsed_optional_start_times_fall_back_to_character_durations(self):
         chapter = method_body(self.bridge, "private static ChapterResult exportChapter(")
         self.assertIn("if (toTimeMs <= fromTimeMs)", chapter)
         self.assertIn("fromTimeMs = alignedDurationMs(durations, 0, fromChar)", chapter)
         self.assertIn("toTimeMs = alignedDurationMs(durations, 0, toChar)", chapter)
-        self.assertIn("Character durations do not advance the audio interval", chapter)
         boundary = method_body(self.bridge, "private static long alignedBoundaryMs(")
         self.assertIn("previousDuration > 0L && start == previous", boundary)
         self.assertIn("Non-advancing character start times.", boundary)
