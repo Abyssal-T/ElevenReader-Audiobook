@@ -887,7 +887,9 @@ public final class OfflineAudioExportBridge {
             String expressiveness = uri.getQueryParameter("expressiveness");
             Activity activity = getCurrentActivity();
             if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-            String readId = readIdOf(currentReadMeta);
+            String readId = uri.getQueryParameter("read_id");
+            if (readId == null || readId.trim().isEmpty()) readId = uri.getLastPathSegment();
+            if (readId == null || readId.trim().isEmpty()) readId = readIdOf(currentReadMeta);
             if (readId == null || readId.trim().isEmpty()) return;
             SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             SharedPreferences.Editor editor = preferences.edit()
@@ -1129,16 +1131,20 @@ public final class OfflineAudioExportBridge {
         if (context == null) return;
         String safeMessage = message == null || message.trim().isEmpty()
                 ? "Audiobook export failed." : message;
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-                .putBoolean(PREF_PAUSED, true)
-                .putBoolean(PREF_UIDT_RUNNING, false)
-                .putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
-                .putLong(PREF_UIDT_HEARTBEAT, 0L)
-                .putInt(PREF_UIDT_PROCESS_ID, -1)
-                .putString(PREF_UIDT_STATE, "FAILED")
-                .putString(PREF_UIDT_STAGE, "Export failed; verified chapter checkpoints are kept.")
-                .putString(PREF_UIDT_ERROR, safeMessage)
-                .commit();
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                    .putBoolean(PREF_PAUSED, true)
+                    .putBoolean(PREF_UIDT_RUNNING, false)
+                    .putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)
+                    .putLong(PREF_UIDT_HEARTBEAT, 0L)
+                    .putInt(PREF_UIDT_PROCESS_ID, -1)
+                    .putString(PREF_UIDT_STATE, "FAILED")
+                    .putString(PREF_UIDT_STAGE, "Export failed; verified chapter checkpoints are kept.")
+                    .putString(PREF_UIDT_ERROR, safeMessage)
+                    .commit();
+        } catch (Throwable failure) {
+            CrashLogProvider.recordException("Could not persist failed export state", failure);
+        }
     }
 
     @androidx.annotation.RequiresApi(34)
