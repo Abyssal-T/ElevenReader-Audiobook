@@ -71,7 +71,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("PREF_UIDT_CANCEL_REQUESTED", auto_resume)
         self.assertIn('"PAUSED".equals(preferences.getString(PREF_UIDT_STATE', auto_resume)
         self.assertIn('"FAILED".equals(preferences.getString(PREF_UIDT_STATE', auto_resume)
-        cancel = method_body(self.bridge, "private static void cancelUserInitiatedExport(")
+        cancel = method_body(self.bridge, "private static synchronized void cancelUserInitiatedExport(")
         self.assertIn(".putBoolean(PREF_UIDT_CANCEL_REQUESTED, true)", cancel)
         self.assertIn(".putBoolean(PREF_PAUSED, true)", cancel)
         self.assertIn(".putString(PREF_UIDT_STATE, \"PAUSED\")", cancel)
@@ -106,7 +106,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("if (!replace && preferences.getBoolean(PREF_UIDT_CANCEL_REQUESTED, false))", schedule)
         self.assertIn("scheduler.cancel(jobId)", cancel)
     def test_automatic_schedule_never_clears_a_concurrent_cancel_latch(self):
-        schedule = method_body(self.bridge, "private static void scheduleUserInitiatedExport(")
+        schedule = method_body(self.bridge, "private static synchronized void scheduleUserInitiatedExport(")
         self.assertIn("if (replace) scheduleEditor.putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)", schedule)
         self.assertIn("boolean saved = scheduleEditor.commit()", schedule)
         auto_resume = method_body(self.bridge, "private static void tryAutoExport(Activity activity, boolean replaceExisting)")
@@ -351,7 +351,7 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("cancelLegacyWorkManagerExports", self.bridge)
 
     def test_background_job_extras_do_not_carry_book_metadata(self):
-        schedule = method_body(self.bridge, "private static void scheduleUserInitiatedExport(")
+        schedule = method_body(self.bridge, "private static synchronized void scheduleUserInitiatedExport(")
         self.assertIn('extras.putString(UIDT_KEY_REQUEST_PATH, requestFile.getAbsolutePath())', schedule)
         self.assertIn('extras.putString(UIDT_KEY_WORK_NAME, workName)', schedule)
         self.assertNotIn('extras.putString("chapters"', schedule)
