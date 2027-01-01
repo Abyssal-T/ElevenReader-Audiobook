@@ -164,8 +164,8 @@ jobs:
               b"app/elevenreader/extension/PlaybackExportCancelReceiver": "export notification cancel receiver",
               b"app/elevenreader/extension/M4bAssembler": "M4B assembler",
               b"app/elevenreader/extension/OfflineAudioExportBridge": "playback export bridge",
-              b"captureNormalPlaybackStreamConfiguration": "normal playback stream URI capture",
-              b"cancelLegacyWorkManagerExports": "legacy export job cancellation",
+              b"playback_stream_open_url_built": "URL-based playback stream opening",
+              b"cancelLegacyWorkManagerJobs": "legacy export job cancellation",
               b"com/arthenica/ffmpegkit/FFmpegKit": "FFmpegKit runtime",
           }
 
