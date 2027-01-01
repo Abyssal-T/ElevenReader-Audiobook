@@ -347,7 +347,7 @@ public final class PlaybackExportJobService extends JobService {
         super.onDestroy();
     }
 
-    @androidx.annotation.RequiresApi(34)
+    @android.annotation.TargetApi(34)
     private static final class Api34 {
         static void setNotification(JobService service, JobParameters parameters,
                                     Notification notification, int endPolicy) {
@@ -355,7 +355,7 @@ public final class PlaybackExportJobService extends JobService {
         }
     }
 
-    @androidx.annotation.RequiresApi(31)
+    @android.annotation.TargetApi(31)
     private static final class Api31 {
         static boolean stopReasonIsUser(JobParameters parameters) {
             return parameters.getStopReason() == JobParameters.STOP_REASON_USER;
