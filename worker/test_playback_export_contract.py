@@ -189,6 +189,15 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
                         capture.index("getNextChunk.invoke(session)"))
         self.assertIn("playback_capture_identity_bound", capture)
 
+    def test_capture_hook_walks_nested_synthetic_owners_to_the_real_wss_session(self):
+        self.assertIn("findOwningStreamingSession(collector)", self.bridge)
+        resolver = method_body(self.bridge, "private static Object findOwningStreamingSession(")
+        self.assertIn('"io.elevenlabs.data.services.WssStreamingSession"', resolver)
+        self.assertIn('findField(current.getClass(), "this$0")', resolver)
+        self.assertIn("depth < 6", resolver)
+        self.assertNotIn('findField(collector.getClass(), "this$0")', method_body(
+            self.bridge, "public static void captureEnrichedAudioChunk("))
+
     def test_capture_hook_exposes_session_binding_and_payload_type_failures(self):
         capture = method_body(self.bridge, "public static void captureEnrichedAudioChunk(")
         for event in ("normal_playback_chunk_hook_seen", "normal_playback_chunk_session_tag_missing",
