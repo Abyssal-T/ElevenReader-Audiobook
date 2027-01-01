@@ -17,7 +17,6 @@ import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference
 import app.morphe.patches.all.misc.extension.sharedExtensionPatch
-import app.elevenreader.extension.CrashLogProviderPatchContract
 
 private const val EXPORT_BRIDGE =
     "Lapp/elevenreader/extension/OfflineAudioExportBridge;"
@@ -331,7 +330,6 @@ val offlineAudioExportPatch = patch(
             }
             else -> error("Unsupported DEX invoke format for Uri.getQueryParameter.")
         }
-        CrashLogProviderPatchContract.requireSafeUriCallReplacement(implementation, uriQueryCallIndex)
 
         // Capture enriched MP3 + character-alignment events only for the tagged,
         // patch-owned streaming sessions. Ordinary player streams are untouched.
