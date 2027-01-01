@@ -294,6 +294,35 @@ val offlineAudioExportPatch = patch(
         }
         val uriQueryInstruction = streamingUriMethod.implementation!!.instructions
             .elementAt(uriQueryCallIndex)
+        val uriReceiverRegister = when (uriQueryInstruction) {
+            is FiveRegisterInstruction -> {
+                require(uriQueryInstruction.registerCount >= 2) {
+                    "Uri.getQueryParameter is missing its URI or key register."
+                }
+                uriQueryInstruction.registerC
+            }
+            is RegisterRangeInstruction -> {
+                require(uriQueryInstruction.registerCount >= 2) {
+                    "Uri.getQueryParameter range invoke is missing its URI or key register."
+                }
+                uriQueryInstruction.startRegister
+            }
+            else -> error("Unsupported DEX invoke format for Uri.getQueryParameter.")
+        }
+        val uriKeyRegister = when (uriQueryInstruction) {
+            is FiveRegisterInstruction -> uriQueryInstruction.registerD
+            is RegisterRangeInstruction -> uriQueryInstruction.startRegister + 1
+            else -> error("Unsupported DEX invoke format for Uri.getQueryParameter.")
+        }
+        // First retain the conservative absolute-URL recovery for malformed but
+        // recoverable URI wrappers. Opaque non-URL identifiers remain untouched.
+        streamingUriMethod.addInstructions(
+            uriQueryCallIndex,
+            """
+                invoke-static { v$uriReceiverRegister }, $CRASH_LOGGER->normalizeStreamingUriArgument(Ljava/lang/Object;)Landroid/net/Uri;
+                move-result-object v$uriReceiverRegister
+            """
+        )
         val safeQueryMethod = ImmutableMethodReference(
             "Lapp/elevenreader/extension/CrashLogProvider;",
             "safeGetQueryParameter",
@@ -302,32 +331,22 @@ val offlineAudioExportPatch = patch(
         )
         val implementation = streamingUriMethod.implementation
             ?: error("ensureVoiceIdQueryParam has no mutable DEX implementation.")
+        val guardedCallIndex = uriQueryCallIndex + 2
         when (uriQueryInstruction) {
-            is FiveRegisterInstruction -> {
-                require(uriQueryInstruction.registerCount >= 2) {
-                    "Uri.getQueryParameter is missing its URI or key register."
-                }
-                implementation.replaceInstruction(
-                    uriQueryCallIndex,
-                    BuilderInstruction35c(
-                        Opcode.INVOKE_STATIC, 2,
-                        uriQueryInstruction.registerC, uriQueryInstruction.registerD,
-                        0, 0, 0, safeQueryMethod
-                    )
+            is FiveRegisterInstruction -> implementation.replaceInstruction(
+                guardedCallIndex,
+                BuilderInstruction35c(
+                    Opcode.INVOKE_STATIC, 2,
+                    uriReceiverRegister, uriKeyRegister, 0, 0, 0, safeQueryMethod
                 )
-            }
-            is RegisterRangeInstruction -> {
-                require(uriQueryInstruction.registerCount >= 2) {
-                    "Uri.getQueryParameter range invoke is missing its URI or key register."
-                }
-                implementation.replaceInstruction(
-                    uriQueryCallIndex,
-                    BuilderInstruction3rc(
-                        Opcode.INVOKE_STATIC_RANGE,
-                        uriQueryInstruction.startRegister, 2, safeQueryMethod
-                    )
+            )
+            is RegisterRangeInstruction -> implementation.replaceInstruction(
+                guardedCallIndex,
+                BuilderInstruction3rc(
+                    Opcode.INVOKE_STATIC_RANGE,
+                    uriReceiverRegister, 2, safeQueryMethod
                 )
-            }
+            )
             else -> error("Unsupported DEX invoke format for Uri.getQueryParameter.")
         }
 
