@@ -800,11 +800,17 @@ public final class OfflineAudioExportBridge {
                     }
                     moveReplacing(temporary, resumeFile);
                 }
-                preferences.edit().putBoolean(PREF_PAUSED, false)
+                JSONObject resumeMetadata = new JSONObject(readUtf8(new File(requestPath)));
+                preferences.edit().putBoolean(PREF_PENDING, true)
+                        .putString(PREF_REQUEST_PATH, requestPath)
+                        .putString(PREF_WORK_NAME, workName)
+                        .putString(PREF_READ_ID, resumeMetadata.optString("readId", ""))
+                        .putString(PREF_VOICE_ID, resumeMetadata.optString("voiceId", ""))
+                        .putBoolean(PREF_PAUSED, false)
                         .putBoolean(PREF_UIDT_CANCEL_REQUESTED, false)
                         .putInt(PREF_UIDT_GENERATION,
                                 preferences.getInt(PREF_UIDT_GENERATION, 0) + 1)
-                        .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).apply();
+                        .remove(PREF_PAUSED_READ_ID).remove(PREF_PAUSED_VOICE_ID).commit();
                 enqueueExportWork(activity.getApplicationContext(), new File(requestPath), workName, true);
                 activity.runOnUiThread(() -> Toast.makeText(activity,
                         "Resuming from verified chapter checkpoints.", Toast.LENGTH_LONG).show());
@@ -1858,8 +1864,10 @@ public final class OfflineAudioExportBridge {
         private static void assembleSavedAudio(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
         SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String requestPath = preferences.getString(PREF_REQUEST_PATH, null);
-        String workName = preferences.getString(PREF_WORK_NAME, null);
+        String requestPath = preferences.getString(PREF_REQUEST_PATH,
+                preferences.getString(PREF_LAST_CHECKPOINT_REQUEST, null));
+        String workName = preferences.getString(PREF_WORK_NAME,
+                preferences.getString(PREF_LAST_CHECKPOINT_WORK_NAME, null));
         if (requestPath == null || workName == null || !new File(requestPath).isFile()) {
             Toast.makeText(activity, "There is no saved export selection to assemble.", Toast.LENGTH_LONG).show();
             return;
