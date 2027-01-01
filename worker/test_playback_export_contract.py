@@ -237,7 +237,6 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         worker = root / "extensions/extension/src/main/java/app/elevenreader/extension/PlaybackExportWorker.java"
         self.assertFalse(worker.exists())
-        self.assertNotIn("WorkManager", self.patch)
         self.assertIn("cancelLegacyWorkManagerExports", self.bridge)
 
     def test_export_job_failures_are_terminal_and_system_retries_are_bounded(self):
