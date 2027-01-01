@@ -2961,19 +2961,26 @@ public final class OfflineAudioExportBridge {
         List<ChapterRow> rows = new ArrayList<>();
         for (ChapterRow row : allRows) {
             if (selection == null || selection.includes(row.index)) {
-                rows.add(new ChapterRow(rows.size(), row.title, row.start, row.end));
+                rows.add(new ChapterRow(rows.size(), row.title, row.start, row.end, row.index));
             }
         }
         if (rows.isEmpty()) throw new IOException("Select at least one chapter to export.");
 
-        String directoryKey = checkpointSelectionKey == null || checkpointSelectionKey.isEmpty()
-                ? (selection == null ? "all" : selection.key) : checkpointSelectionKey;
+        String directoryKey = selection == null ? "all" : selection.key;
         String selectionSuffix = "all".equals(directoryKey)
                 ? "" : "-sel-" + safeBookName(directoryKey);
         File bookDirectory = new File(outputDirectory, safeBookName(readId) + "-"
                 + safeBookName(voiceId) + "-playback" + selectionSuffix);
+        String sourceKey = checkpointSelectionKey == null || checkpointSelectionKey.isEmpty()
+                ? "all" : checkpointSelectionKey;
+        String sourceSuffix = "all".equals(sourceKey) ? "" : "-sel-" + safeBookName(sourceKey);
+        File sourceBookDirectory = new File(outputDirectory, safeBookName(readId) + "-"
+                + safeBookName(voiceId) + "-playback" + sourceSuffix);
         if (!bookDirectory.isDirectory() && !bookDirectory.mkdirs()) {
             throw new IOException("Could not create the book checkpoint directory.");
+        }
+        if (assembleOnly && !sourceBookDirectory.isDirectory()) {
+            throw new IOException("The saved chapter checkpoint directory no longer exists.");
         }
         cleanupStaleCaptureDirectories(bookDirectory);
         downloadCover(context, coverUrl, bookDirectory);
@@ -2981,17 +2988,52 @@ public final class OfflineAudioExportBridge {
         Properties manifest = loadManifest(manifestFile, readId, voiceId, rows.size());
         java.util.SortedMap<Integer, ChapterResult> completed = new java.util.TreeMap<>();
         List<ChapterRow> missing = new ArrayList<>();
-        for (ChapterRow row : rows) {
-            if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
-            ChapterResult existing = verifyExistingChapter(bookDirectory, manifest, row);
-            if (existing != null) completed.put(row.index, existing);
-            else missing.add(row);
+        if (assembleOnly) {
+            Properties sourceManifest = new Properties();
+            File sourceManifestFile = new File(sourceBookDirectory, "export-manifest.properties");
+            if (sourceManifestFile.isFile()) {
+                try (FileInputStream input = new FileInputStream(sourceManifestFile)) {
+                    sourceManifest.load(input);
+                }
+            }
+            for (ChapterRow row : rows) {
+                if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
+                ChapterRow sourceRow = new ChapterRow(row.sourceIndex, row.title, row.start, row.end);
+                ChapterResult saved = verifyExistingChapter(sourceBookDirectory, sourceManifest, sourceRow);
+                if (saved == null) {
+                    missing.add(row);
+                    continue;
+                }
+                String extension = saved.file.getName().contains(".")
+                        ? saved.file.getName().substring(saved.file.getName().lastIndexOf('.')) : ".m4a";
+                File target = new File(bookDirectory, String.format(Locale.ROOT,
+                        "chapter-%05d-saved%s", row.index + 1, extension));
+                if (!saved.file.getCanonicalFile().equals(target.getCanonicalFile())) {
+                    Files.copy(saved.file.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+                long bytes = target.length();
+                String digest = sha256(target);
+                if (bytes <= 0 || !digest.equals(saved.sha256)) {
+                    throw new IOException("Saved chapter " + (row.sourceIndex + 1) + " failed verification while preparing the selected M4B.");
+                }
+                ChapterResult outputResult = new ChapterResult(row.index, row.title, target, bytes,
+                        saved.chunkCount, digest, saved.durationMs);
+                writeChapterSidecar(bookDirectory, outputResult);
+                completed.put(row.index, outputResult);
+            }
+        } else {
+            for (ChapterRow row : rows) {
+                if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
+                ChapterResult existing = verifyExistingChapter(bookDirectory, manifest, row);
+                if (existing != null) completed.put(row.index, existing);
+                else missing.add(row);
+            }
         }
         if (progressListener != null) progressListener.onProgress(completed.size(), rows.size());
 
         if (assembleOnly && !missing.isEmpty()) {
             throw new IOException("Assemble saved audio requires every selected chapter to have a verified checkpoint. "
-                    + missing.size() + " chapter(s) still need generation; your saved audio has not been changed.");
+                    + missing.size() + " selected chapter(s) are not saved; your saved audio has not been changed.");
         }
         if (!missing.isEmpty()) {
             if (wsBase == null || wsBase.trim().isEmpty()) {
@@ -3710,12 +3752,18 @@ public final class OfflineAudioExportBridge {
 
     private static final class ChapterRow {
         final int index;
+        final int sourceIndex;
         final String title;
         final long start;
         final long end;
 
         ChapterRow(int index, String title, long start, long end) {
+            this(index, title, start, end, index);
+        }
+
+        ChapterRow(int index, String title, long start, long end, int sourceIndex) {
             this.index = index;
+            this.sourceIndex = sourceIndex;
             this.title = title;
             this.start = start;
             this.end = end;
