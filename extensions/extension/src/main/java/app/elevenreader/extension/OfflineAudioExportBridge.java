@@ -82,6 +82,8 @@ public final class OfflineAudioExportBridge {
     private static final int MAX_CHAPTERS = 100000;
     private static final int COPY_BUFFER = 1024 * 1024;
     private static final long MAX_CAPTURE_SESSION_CHARS = 40_000L;
+    private static final int MAX_ALIGNMENT_RETRIES_PER_OFFSET = 2;
+    private static final long MAX_PENDING_ALIGNMENT_BYTES = 32L * 1024L * 1024L;
     private static volatile Object currentReadMeta;
     private static volatile Object streamingServiceRef;
     private static volatile String lastPersistedPlaybackConfig;
@@ -219,16 +221,23 @@ public final class OfflineAudioExportBridge {
                             + " audioType=" + audioType + " audioLength=" + audioLength
                             + " final=" + finalChunk + " shape=" + describeChunkShape(enrichedChunk)
                             + " payload=" + describeAlignmentlessPayload(enrichedChunk, audioValue));
-                    // Some stream implementations emit a terminal control item with no
-                    // audio payload or alignment. It is not an audio chunk and must not
-                    // invalidate already captured audio.
-                    if ((audioValue == null || (audioValue instanceof String
-                            && ((String) audioValue).trim().isEmpty())) && finalChunk) {
-                        ExportLogStore.recordEvent("normal_playback_terminal_control_chunk_ignored");
+                    // Empty alignment-less events contain no audio and are safe control items.
+                    // A non-empty payload is persisted privately and retried from the exact
+                    // last aligned character boundary; it is never appended without timing.
+                    if (audioValue == null || (audioValue instanceof String
+                            && ((String) audioValue).trim().isEmpty())) {
+                        ExportLogStore.recordEvent("normal_playback_empty_control_chunk_ignored final="
+                                + finalChunk);
                         return;
                     }
-                    throw new IOException("Playback audio chunk has no character alignment ("
-                            + audioType + ", length=" + audioLength + "); refusing to save unaligned audio.");
+                    if (audioValue instanceof String) {
+                        long offset = state.nextPosition;
+                        String audioHash = persistPendingUnalignedChunk(
+                                state, enrichedChunk, (String) audioValue, finalChunk, offset);
+                        throw new UnalignedAudioChunkException(offset, audioHash, audioLength);
+                    }
+                    throw new IOException("Playback chunk has no character alignment and an unsupported audio value type ("
+                            + audioType + "); refusing to save unaligned audio.");
                 }
                 Object charsValue = invokeNoArg(alignment, "getChars");
                 Object durationsValue = invokeNoArg(alignment, "getCharDurationsMs");
@@ -287,6 +296,7 @@ public final class OfflineAudioExportBridge {
                     output.getFD().sync();
                 }
                 moveReplacing(temporary, target);
+                resolvePendingUnalignedPayload(state.pendingDirectory, position, audio);
                 state.nextPosition = Math.addExact(position, chars.size());
                 state.chunkCount++;
                 state.finalSeen = finalChunk;
@@ -366,6 +376,104 @@ public final class OfflineAudioExportBridge {
      * alignment. Never logs the encoded audio itself: only its encoding shape,
      * decoded byte count, container signature, moderation flag, and speaker shape.
      */
+    private static String persistPendingUnalignedChunk(CaptureState state, Object chunk,
+            String audio, boolean finalChunk, long offset) throws IOException {
+        if (state == null || state.pendingDirectory == null || audio == null || audio.isEmpty()) {
+            throw new IOException("Cannot preserve an empty or unavailable unaligned audio payload.");
+        }
+        if (!state.pendingDirectory.isDirectory() && !state.pendingDirectory.mkdirs()) {
+            throw new IOException("Could not create the private pending-alignment directory.");
+        }
+        byte[] audioBytes = audio.getBytes("UTF-8");
+        String audioHash = sha256(audioBytes);
+        String fileName = offset + "-" + audioHash.substring(0, 16) + ".json";
+        File target = new File(state.pendingDirectory, fileName);
+        if (!target.isFile()) {
+            long existingBytes = directoryFileBytes(state.pendingDirectory);
+            if (existingBytes + audioBytes.length > MAX_PENDING_ALIGNMENT_BYTES) {
+                throw new IOException("Pending unaligned audio storage reached its 32 MiB safety limit; no audio was discarded.");
+            }
+            JSONObject pending = new JSONObject();
+            try {
+                pending.put("characterOffset", offset);
+                pending.put("audio", audio);
+                pending.put("audioSha256", audioHash);
+                pending.put("audioLength", audio.length());
+                pending.put("isFinal", finalChunk);
+                pending.put("moderatedText", safeInvokeNoArg(chunk, "isModeratedText"));
+                Object speakers = safeInvokeNoArg(chunk, "getSpeakers");
+                pending.put("speakersShape", speakers == null ? "null" : describeChunkShape(speakers));
+            } catch (JSONException failure) {
+                throw new IOException("Could not serialize pending unaligned audio metadata.", failure);
+            }
+            byte[] serialized = pending.toString().getBytes("UTF-8");
+            if (existingBytes + serialized.length > MAX_PENDING_ALIGNMENT_BYTES) {
+                throw new IOException("Pending unaligned audio storage reached its 32 MiB safety limit; no audio was discarded.");
+            }
+            File temporary = new File(state.pendingDirectory, fileName + ".tmp");
+            try (FileOutputStream output = new FileOutputStream(temporary)) {
+                output.write(serialized);
+                output.getFD().sync();
+            }
+            moveReplacing(temporary, target);
+            ExportLogStore.recordEvent("unaligned_audio_payload_preserved offset=" + offset
+                    + " audioLength=" + audio.length() + " bytes=" + target.length()
+                    + " sha256=" + audioHash);
+        } else {
+            ExportLogStore.recordEvent("unaligned_audio_payload_already_preserved offset=" + offset
+                    + " sha256=" + audioHash);
+        }
+        return audioHash;
+    }
+
+    private static long directoryFileBytes(File directory) {
+        if (directory == null || !directory.isDirectory()) return 0L;
+        File[] files = directory.listFiles();
+        if (files == null) return 0L;
+        long total = 0L;
+        for (File file : files) {
+            if (file.isFile()) {
+                long length = file.length();
+                if (length > 0L && total <= Long.MAX_VALUE - length) total += length;
+            }
+        }
+        return total;
+    }
+
+    private static void resolvePendingUnalignedPayload(File pendingDirectory, long offset, String audio) {
+        if (pendingDirectory == null || audio == null || !pendingDirectory.isDirectory()) return;
+        String hash = sha256(audio.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        File pending = new File(pendingDirectory, offset + "-" + hash.substring(0, 16) + ".json");
+        if (pending.isFile()) {
+            if (pending.delete()) {
+                ExportLogStore.recordEvent("unaligned_audio_payload_recovered_by_aligned_retry offset="
+                        + offset + " sha256=" + hash);
+            } else {
+                ExportLogStore.recordEvent("unaligned_audio_payload_recovery_cleanup_failed offset=" + offset);
+            }
+        }
+    }
+
+    private static void cleanupPendingAlignmentPayloads(File bookDirectory, long start, long end) {
+        File pendingDirectory = new File(bookDirectory, "pending-unaligned");
+        File[] pending = pendingDirectory.listFiles();
+        if (pending == null) return;
+        int removed = 0;
+        for (File file : pending) {
+            if (!file.isFile() || !file.getName().endsWith(".json")) continue;
+            int separator = file.getName().indexOf('-');
+            if (separator <= 0) continue;
+            try {
+                long offset = Long.parseLong(file.getName().substring(0, separator));
+                if (offset >= start && offset < end && file.delete()) removed++;
+            } catch (NumberFormatException ignored) {}
+        }
+        if (removed > 0) {
+            ExportLogStore.recordEvent("unaligned_audio_payloads_superseded_by_verified_chapter count="
+                    + removed + " start=" + start + " end=" + end);
+        }
+    }
+
     private static String describeAlignmentlessPayload(Object chunk, Object audioValue) {
         StringBuilder result = new StringBuilder();
         Object moderated = safeInvokeNoArg(chunk, "isModeratedText");
@@ -638,6 +746,8 @@ public final class OfflineAudioExportBridge {
         int chapterCursor = 0;
         long lastReportedPosition = Long.MIN_VALUE;
         long lastReportAt = 0L;
+        long lastUnalignedRetryOffset = Long.MIN_VALUE;
+        int unalignedRetriesAtOffset = 0;
         reportExportStage(progressListener, "Preparing chapters "
                 + (first.index + 1) + "–" + (last.index + 1) + " of " + totalChapters);
         if (progressListener != null) progressListener.onRangeStarted(rangeLength);
@@ -651,7 +761,8 @@ public final class OfflineAudioExportBridge {
             if (cancelSignal != null && cancelSignal.get()) throw new IOException("Export cancelled.");
             long sessionEnd = Math.min(rangeEnd, sessionStart + MAX_CAPTURE_SESSION_CHARS);
             String tag = "m4b-export-" + UUID.randomUUID().toString();
-            CaptureState state = new CaptureState(chunkDirectory, sessionStart, sessionEnd);
+            CaptureState state = new CaptureState(chunkDirectory,
+                    new File(bookDirectory, "pending-unaligned"), sessionStart, sessionEnd);
             Object session = null;
             ACTIVE_STREAM_CAPTURES.put(tag, state);
             long sessionStartedAt = System.currentTimeMillis();
@@ -767,6 +878,30 @@ public final class OfflineAudioExportBridge {
                         + Math.min(rangeEnd, capturedUntil) + "/" + rangeEnd
                         + " chunks=" + state.chunkCount);
             } catch (IOException failure) {
+                Throwable captureFailure = state == null ? null : state.failure;
+                if (captureFailure instanceof UnalignedAudioChunkException) {
+                    UnalignedAudioChunkException unaligned = (UnalignedAudioChunkException) captureFailure;
+                    if (unaligned.offset != lastUnalignedRetryOffset) {
+                        lastUnalignedRetryOffset = unaligned.offset;
+                        unalignedRetriesAtOffset = 0;
+                    }
+                    if (unalignedRetriesAtOffset < MAX_ALIGNMENT_RETRIES_PER_OFFSET) {
+                        unalignedRetriesAtOffset++;
+                        sessionStart = unaligned.offset;
+                        ExportLogStore.recordEvent("playback_alignment_retry offset=" + unaligned.offset
+                                + " attempt=" + unalignedRetriesAtOffset
+                                + " maxRetries=" + MAX_ALIGNMENT_RETRIES_PER_OFFSET
+                                + " audioLength=" + unaligned.audioLength
+                                + " sha256=" + unaligned.audioHash);
+                        reportExportStage(progressListener, "Recovering missing audio alignment at character "
+                                + unaligned.offset + " (retry " + unalignedRetriesAtOffset + ")");
+                        continue;
+                    }
+                    failure = new IOException("Playback audio at character offset " + unaligned.offset
+                            + " remained unaligned after " + MAX_ALIGNMENT_RETRIES_PER_OFFSET
+                            + " retries. The unaligned audio is preserved privately; no unaligned audio was added to the M4B.",
+                            unaligned);
+                }
                 ExportLogStore.recordEvent("playback_capture_window_failed start=" + sessionStart
                         + " end=" + sessionEnd + " error=" + failure.getClass().getSimpleName());
                 throw failure;
@@ -801,6 +936,7 @@ public final class OfflineAudioExportBridge {
                 reportExportStage(progressListener, "Verifying chapter " + (currentChapter.index + 1)
                         + ": " + currentChapter.title);
                 writeChapterSidecar(bookDirectory, result);
+                cleanupPendingAlignmentPayloads(bookDirectory, currentChapter.start, currentChapter.end);
                 completed.put(currentChapter.index, result);
                 ExportLogStore.recordEvent("chapter_checkpoint_verified chapter=" + (currentChapter.index + 1)
                         + " title=" + currentChapter.title + " bytes=" + result.bytes
@@ -3916,16 +4052,32 @@ public final class OfflineAudioExportBridge {
 
     private static final class CaptureState {
         final File directory;
+        final File pendingDirectory;
         final long endPosition;
         long nextPosition;
         int chunkCount;
         boolean finalSeen;
         Throwable failure;
 
-        CaptureState(File directory, long startPosition, long endPosition) {
+        CaptureState(File directory, File pendingDirectory, long startPosition, long endPosition) {
             this.directory = directory;
+            this.pendingDirectory = pendingDirectory;
             this.nextPosition = startPosition;
             this.endPosition = endPosition;
+        }
+    }
+
+    private static final class UnalignedAudioChunkException extends IOException {
+        final long offset;
+        final String audioHash;
+        final int audioLength;
+
+        UnalignedAudioChunkException(long offset, String audioHash, int audioLength) {
+            super("Playback audio chunk at character offset " + offset
+                    + " has no alignment; its audio was preserved for a bounded retry.");
+            this.offset = offset;
+            this.audioHash = audioHash;
+            this.audioLength = audioLength;
         }
     }
 
