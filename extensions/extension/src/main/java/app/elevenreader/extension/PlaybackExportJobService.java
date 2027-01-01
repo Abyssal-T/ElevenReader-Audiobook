@@ -68,12 +68,14 @@ public final class PlaybackExportJobService extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters parameters) {
+        ExportLogStore.initialize(this);
+        ExportLogStore.recordEvent("uidt_export_job_start id=" + parameters.getJobId());
         PersistableBundle extras = parameters.getExtras();
         String requestPath = extras == null ? null : extras.getString(KEY_REQUEST_PATH);
         SharedPreferences preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         int currentJobId = preferences.getInt(PREF_JOB_ID, -1);
         if (parameters.getJobId() != currentJobId) {
-            CrashLogProvider.recordEvent("uidt_export_job_rejected_stale_job_id");
+            ExportLogStore.recordEvent("uidt_export_job_rejected_stale_job_id");
             return false;
         }
         if (preferences.getBoolean(PREF_CANCEL_REQUESTED, false)) {
@@ -88,14 +90,14 @@ public final class PlaybackExportJobService extends JobService {
                     .putLong(PREF_HEARTBEAT, 0L).putInt(PREF_PROCESS_ID, -1)
                     .putString(PREF_STATE, "FAILED")
                     .putString(PREF_ERROR, "The saved export request is missing.").commit();
-            CrashLogProvider.recordEvent("uidt_export_job_rejected_missing_request");
+            ExportLogStore.recordEvent("uidt_export_job_rejected_missing_request");
             return false;
         }
         int attempt = preferences.getInt("uidt_attempt", 0) + 1;
         if (attempt > 3) {
             OfflineAudioExportBridge.markExportFailed(this,
                     "Android interrupted this export too many times. Resume it manually.");
-            CrashLogProvider.recordEvent("uidt_export_retry_limit_reached");
+            ExportLogStore.recordEvent("uidt_export_retry_limit_reached");
             return false;
         }
         preferences.edit().putInt("uidt_attempt", attempt).commit();
@@ -113,6 +115,8 @@ public final class PlaybackExportJobService extends JobService {
             }
         }, 15L, 15L, TimeUnit.SECONDS);
         try {
+            ExportLogStore.recordEvent("uidt_export_worker_started request=" + requestPath
+                    + " attempt=" + attempt);
             ensureChannel();
             setJobNotification(parameters, notification("Creating M4B audiobook",
                     "Starting playback capture", 0, 0), false);
@@ -126,7 +130,7 @@ public final class PlaybackExportJobService extends JobService {
                     .putString(PREF_ERROR, failure.getMessage() == null
                             ? failure.getClass().getSimpleName() : failure.getMessage()).commit();
             activeJobs.remove(parameters.getJobId(), active);
-            CrashLogProvider.recordException("Could not start user-initiated audiobook job notification", failure);
+            ExportLogStore.recordException("Could not start user-initiated audiobook job notification", failure);
             return false;
         }
         EXECUTOR.execute(() -> execute(active, requestPath));
@@ -185,7 +189,7 @@ public final class PlaybackExportJobService extends JobService {
                 terminalState = "FAILED";
                 terminalStage = "Export failed; verified checkpoints are kept.";
                 OfflineAudioExportBridge.markExportFailed(getApplicationContext(), message);
-                CrashLogProvider.recordException("User-initiated audiobook export failed", failure);
+                ExportLogStore.recordException("User-initiated audiobook export failed", failure);
             }
         } finally {
             activeJobs.remove(jobId, active);
@@ -212,7 +216,8 @@ public final class PlaybackExportJobService extends JobService {
         SharedPreferences preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         boolean replacedByNewRequest = preferences.getInt(PREF_JOB_ID, -1) != jobId;
         if (replacedByNewRequest) {
-            CrashLogProvider.recordEvent("uidt_export_job_stopped_replaced id=" + jobId);
+            ExportLogStore.recordEvent("uidt_export_job_stopped_replaced id=" + jobId
+                    + " WARNING=request_identity_changed_while_worker_active");
             return false;
         }
         boolean appCancelled = preferences.getBoolean(PREF_CANCEL_REQUESTED, false);
@@ -229,7 +234,7 @@ public final class PlaybackExportJobService extends JobService {
         else stoppedState.putBoolean(PREF_CANCEL_REQUESTED, true);
         stoppedState.commit();
         if (!reschedule) OfflineAudioExportBridge.markExportPaused(getApplicationContext(), null, null);
-        CrashLogProvider.recordEvent("uidt_export_job_stopped id=" + jobId
+        ExportLogStore.recordEvent("uidt_export_job_stopped id=" + jobId
                 + " reschedule=" + reschedule + " userStopped=" + userStopped);
         return reschedule;
     }
@@ -245,7 +250,7 @@ public final class PlaybackExportJobService extends JobService {
                 setJobNotification(active.parameters, notification("Creating M4B audiobook",
                         stage, progress, total), false);
             } catch (Throwable failure) {
-                CrashLogProvider.recordEvent("uidt_export_notification_update_failed="
+                ExportLogStore.recordEvent("uidt_export_notification_update_failed="
                         + failure.getClass().getSimpleName());
             }
         });
@@ -308,7 +313,7 @@ public final class PlaybackExportJobService extends JobService {
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) manager.notify(COMPLETION_NOTIFICATION_ID, builder.build());
         } catch (Throwable failure) {
-            CrashLogProvider.recordEvent("uidt_export_completion_notification_failed="
+            ExportLogStore.recordEvent("uidt_export_completion_notification_failed="
                     + failure.getClass().getSimpleName());
         }
     }
