@@ -384,6 +384,9 @@ public final class OfflineAudioExportBridge {
         if (!state.pendingDirectory.isDirectory() && !state.pendingDirectory.mkdirs()) {
             throw new IOException("Could not create the private pending-alignment directory.");
         }
+        if (audio.length() > MAX_PENDING_ALIGNMENT_BYTES) {
+            throw new IOException("Pending unaligned audio payload exceeds the 32 MiB safety limit; refusing to continue without preserving it.");
+        }
         byte[] audioBytes = audio.getBytes("UTF-8");
         String audioHash = sha256(audioBytes);
         String fileName = offset + "-" + audioHash.substring(0, 16) + ".json";
@@ -391,7 +394,7 @@ public final class OfflineAudioExportBridge {
         if (!target.isFile()) {
             long existingBytes = directoryFileBytes(state.pendingDirectory);
             if (existingBytes + audioBytes.length > MAX_PENDING_ALIGNMENT_BYTES) {
-                throw new IOException("Pending unaligned audio storage reached its 32 MiB safety limit; no audio was discarded.");
+                throw new IOException("Pending unaligned audio storage reached its 32 MiB safety limit; refusing to continue rather than dropping this payload.");
             }
             JSONObject pending = new JSONObject();
             try {
@@ -411,11 +414,15 @@ public final class OfflineAudioExportBridge {
                 throw new IOException("Pending unaligned audio storage reached its 32 MiB safety limit; no audio was discarded.");
             }
             File temporary = new File(state.pendingDirectory, fileName + ".tmp");
-            try (FileOutputStream output = new FileOutputStream(temporary)) {
-                output.write(serialized);
-                output.getFD().sync();
+            try {
+                try (FileOutputStream output = new FileOutputStream(temporary)) {
+                    output.write(serialized);
+                    output.getFD().sync();
+                }
+                moveReplacing(temporary, target);
+            } finally {
+                if (temporary.exists()) temporary.delete();
             }
-            moveReplacing(temporary, target);
             ExportLogStore.recordEvent("unaligned_audio_payload_preserved offset=" + offset
                     + " audioLength=" + audio.length() + " bytes=" + target.length()
                     + " sha256=" + audioHash);
