@@ -163,6 +163,7 @@ jobs:
               b"app/elevenreader/extension/PlaybackExportJobService": "Android 14+ user-initiated job service",
               b"app/elevenreader/extension/PlaybackExportCancelReceiver": "export notification cancel receiver",
               b"app/elevenreader/extension/M4bAssembler": "M4B assembler",
+              b"app/elevenreader/extension/ExportLogStore": "dedicated audiobook export diagnostics",
               b"app/elevenreader/extension/OfflineAudioExportBridge": "playback export bridge",
               b"playback_stream_open_url_built": "URL-based playback stream opening",
               b"cancelLegacyWorkManagerJobs": "legacy export job cancellation",
