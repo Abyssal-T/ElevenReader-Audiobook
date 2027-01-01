@@ -143,6 +143,7 @@ public final class PlaybackExportJobService extends JobService {
         SharedPreferences preferences = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String terminalState = "COMPLETED";
         String terminalStage = "M4B saved to Downloads";
+        boolean retryScheduled = false;
         try {
             if (active.cancelled.get()) throw new IOException("Export cancelled.");
             if (!OfflineAudioExportBridge.ensurePlaybackServiceAvailable(getApplicationContext())) {
@@ -198,12 +199,29 @@ public final class PlaybackExportJobService extends JobService {
                 preferences.edit().putBoolean(PREF_CANCEL_REQUESTED, true).commit();
                 OfflineAudioExportBridge.markExportPaused(getApplicationContext(), null, null);
             } else {
-                terminalState = "FAILED";
                 String failedAtStage = preferences.getString(PREF_STAGE, "Unknown export step");
-                terminalStage = "Failed during " + failedAtStage + "; verified checkpoints are kept.";
-                ExportLogStore.recordEvent("export_failed_at_stage " + failedAtStage);
-                OfflineAudioExportBridge.markExportFailed(getApplicationContext(), message);
-                ExportLogStore.recordException("User-initiated audiobook export failed", failure);
+                int attempt = preferences.getInt("uidt_attempt", 1);
+                if (attempt < 3 && isRetryableExportFailure(failure)) {
+                    retryScheduled = true;
+                    terminalState = "RETRYING";
+                    terminalStage = "Temporary failure during " + failedAtStage
+                            + "; Android will retry (" + attempt + "/3). Verified chapters are kept.";
+                    preferences.edit().putString(PREF_STATE, terminalState)
+                            .putString(PREF_STAGE, terminalStage)
+                            .putString(PREF_ERROR, message).commit();
+                    ExportLogStore.recordEvent("export_auto_retry_scheduled attempt=" + attempt
+                            + " maxAttempts=3 failedAtStage=" + failedAtStage
+                            + " delay=JobScheduler-backoff verifiedCheckpointsPreserved=true");
+                    ExportLogStore.recordException("Retryable audiobook export failure", failure);
+                } else {
+                    terminalState = "FAILED";
+                    terminalStage = "Failed during " + failedAtStage
+                            + "; automatic retries exhausted or failure is not transient. Verified checkpoints are kept.";
+                    ExportLogStore.recordEvent("export_failed_at_stage " + failedAtStage
+                            + " attempt=" + attempt + " retryable=" + isRetryableExportFailure(failure));
+                    OfflineAudioExportBridge.markExportFailed(getApplicationContext(), message);
+                    ExportLogStore.recordException("User-initiated audiobook export failed permanently", failure);
+                }
             }
         } finally {
             activeJobs.remove(jobId, active);
@@ -213,7 +231,7 @@ public final class PlaybackExportJobService extends JobService {
                         .putLong(PREF_HEARTBEAT, 0L).putInt(PREF_PROCESS_ID, -1)
                         .putString(PREF_STATE, terminalState)
                         .putString(PREF_STAGE, terminalStage).commit();
-                jobFinished(parameters, false);
+                jobFinished(parameters, retryScheduled);
             }
         }
     }
@@ -251,6 +269,32 @@ public final class PlaybackExportJobService extends JobService {
         ExportLogStore.recordEvent("uidt_export_job_stopped id=" + jobId
                 + " reschedule=" + reschedule + " userStopped=" + userStopped);
         return reschedule;
+    }
+
+    private static boolean isRetryableExportFailure(Throwable failure) {
+        // User cancellation is never retried. Keep retries bounded by uidt_attempt
+        // and let JobScheduler apply its exponential backoff between attempts.
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.net.SocketException
+                    || cause instanceof java.net.SocketTimeoutException
+                    || cause instanceof java.net.UnknownHostException
+                    || cause instanceof java.io.EOFException
+                    || cause instanceof java.io.InterruptedIOException) return true;
+            String message = cause.getMessage();
+            if (message == null) continue;
+            String lower = message.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("export cancelled") || lower.contains("not enough free storage")
+                    || lower.contains("invalid export request") || lower.contains("missing or invalid")
+                    || lower.contains("unsupported audio") || lower.contains("invalid character timing")
+                    || lower.contains("does not have complete aligned audio")) return false;
+            if (lower.contains("playback stream") || lower.contains("playback audio chunk could not be saved")
+                    || lower.contains("playback generation timed out")
+                    || lower.contains("playback generation was interrupted")
+                    || lower.contains("stream ended before") || lower.contains("could not persist normal playback")
+                    || lower.contains("connection reset") || lower.contains("connection refused")
+                    || lower.contains("temporarily unavailable")) return true;
+        }
+        return false;
     }
 
     private void updateStage(ActiveJob active, String stage, int progress, int total) {
