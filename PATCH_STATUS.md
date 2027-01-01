@@ -12,7 +12,8 @@ Target: ElevenReader 1.7.42 (version code 1796682227), package `io.elevenlabs.re
 - Bounded 40,000-character normal-playback WSS windows for long books and chapters, with continuation from the actual captured alignment boundary.
 - Isolated clone of ElevenReader's normal `ReadsStreamingService`; no Media3 player is attached and soundscape is suppressed.
 - WSS enriched-audio hook captures audio and character alignment for tagged export sessions only.
-- Missing-alignment events are rejected rather than silently saved; diagnostics now record safe audio-format, moderation, and speaker-shape metadata without logging audio content.
+- Missing-alignment events are never added to the M4B without timing. Non-empty unaligned audio is durably quarantined in app-private storage (32 MiB cap), then the stream retries from the exact last aligned character offset up to two times. A matching aligned retry resolves the pending payload; otherwise it remains preserved for a later retry and is visible in Export progress. Superseded pending payloads are removed only after the containing chapter has a verified checkpoint.
+- Alignment diagnostics record safe audio-format, moderation, and speaker-shape metadata without logging audio content; capture failures expose the underlying chunk error.
 - Terminal FAILED/PAUSED/COMPLETED worker states take precedence over stale heartbeat/scheduler signals in the progress dashboard.
 - Sequential range streaming, MP3 frame-aware chapter reconstruction, atomic chapter checkpoints, and SHA-256 verification.
 - M4B assembly with chapter navigation, metadata, cover art, and verified Downloads publication.
