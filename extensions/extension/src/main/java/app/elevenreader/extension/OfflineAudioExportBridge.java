@@ -286,6 +286,7 @@ public final class OfflineAudioExportBridge {
                 payload.put("alignment", aligned);
                 payload.put("isFinal", Boolean.TRUE.equals(invokeNoArg(enrichedChunk, "isFinal")));
 
+                long persistStartedAt = System.currentTimeMillis();
                 long position = state.nextPosition;
                 File target = new File(state.directory, Long.toString(position) + "_chunk.json");
                 File temporary = new File(state.directory, target.getName() + ".tmp");
@@ -299,6 +300,9 @@ public final class OfflineAudioExportBridge {
                 resolvePendingUnalignedPayload(state.pendingDirectory, position, audio);
                 state.nextPosition = Math.addExact(position, chars.size());
                 state.chunkCount++;
+                state.totalPersistMs += Math.max(0L, System.currentTimeMillis() - persistStartedAt);
+                state.totalPersistBytes += serialized.length;
+                state.totalAudioPayloadChars += audio.length();
                 state.finalSeen = finalChunk;
                 ExportLogStore.recordEvent("audio_chunk_checkpoint_saved chunk=" + state.chunkCount
                         + " offset=" + position + " chars=" + chars.size()
@@ -773,6 +777,9 @@ public final class OfflineAudioExportBridge {
             Object session = null;
             ACTIVE_STREAM_CAPTURES.put(tag, state);
             long sessionStartedAt = System.currentTimeMillis();
+            long lastBottleneckSampleAt = sessionStartedAt;
+            long idleWaitMs = 0L;
+            long getNextChunkMs = 0L;
             long capturedUntil = sessionStart;
             try {
                 reportExportStage(progressListener, "Connecting playback stream at character offset " + sessionStart);
@@ -830,7 +837,9 @@ public final class OfflineAudioExportBridge {
                     if (hasBytes) {
                         int chunksBefore;
                         synchronized (state) { chunksBefore = state.chunkCount; }
+                        long getChunkStartedAt = System.currentTimeMillis();
                         getNextChunk.invoke(session);
+                        getNextChunkMs += Math.max(0L, System.currentTimeMillis() - getChunkStartedAt);
                         int chunksAfter;
                         long nextOffset;
                         synchronized (state) {
@@ -858,14 +867,47 @@ public final class OfflineAudioExportBridge {
                         throw new IOException("Playback stream ended before the requested character range was complete.");
                     }
                     if (!hasBytes) {
-                        if (System.currentTimeMillis() - sessionStartedAt > 6L * 60L * 60L * 1000L) {
+                        long idleStartedAt = System.currentTimeMillis();
+                        if (idleStartedAt - sessionStartedAt > 6L * 60L * 60L * 1000L) {
                             throw new IOException("Playback generation timed out while capturing a character window.");
                         }
                         try { Thread.sleep(20L); }
                         catch (InterruptedException interrupted) {
                             Thread.currentThread().interrupt();
                             throw new IOException("Playback generation was interrupted.", interrupted);
+                        } finally {
+                            idleWaitMs += Math.max(0L, System.currentTimeMillis() - idleStartedAt);
                         }
+                    }
+                    long diagnosticNow = System.currentTimeMillis();
+                    if (diagnosticNow - lastBottleneckSampleAt >= 30000L) {
+                        int diagnosticChunks;
+                        long diagnosticOffset;
+                        long persistMs;
+                        long persistBytes;
+                        long audioChars;
+                        synchronized (state) {
+                            diagnosticChunks = state.chunkCount;
+                            diagnosticOffset = state.nextPosition;
+                            persistMs = state.totalPersistMs;
+                            persistBytes = state.totalPersistBytes;
+                            audioChars = state.totalAudioPayloadChars;
+                        }
+                        long elapsedMs = Math.max(1L, diagnosticNow - sessionStartedAt);
+                        long advancedChars = Math.max(0L, diagnosticOffset - sessionStart);
+                        ExportLogStore.recordEvent("playback_bottleneck_sample elapsedMs=" + elapsedMs
+                                + " idleWaitMs=" + idleWaitMs
+                                + " getNextChunkMs=" + getNextChunkMs
+                                + " persistMs=" + persistMs
+                                + " chunksSaved=" + diagnosticChunks
+                                + " capturedChars=" + advancedChars
+                                + " charsPerMinute=" + (advancedChars * 60000L / elapsedMs)
+                                + " audioPayloadChars=" + audioChars
+                                + " checkpointBytes=" + persistBytes
+                                + " idlePercent=" + (idleWaitMs * 100L / elapsedMs)
+                                + " receivePercent=" + (getNextChunkMs * 100L / elapsedMs)
+                                + " persistPercent=" + (persistMs * 100L / elapsedMs));
+                        lastBottleneckSampleAt = diagnosticNow;
                     }
                     if (progressListener != null) {
                         long now = System.currentTimeMillis();
@@ -881,9 +923,16 @@ public final class OfflineAudioExportBridge {
                 if (capturedUntil <= sessionStart) {
                     throw new IOException("Playback session produced no character-aligned audio.");
                 }
+                long sessionElapsedMs = Math.max(1L, System.currentTimeMillis() - sessionStartedAt);
                 ExportLogStore.recordEvent("playback_capture_window_complete chars="
                         + Math.min(rangeEnd, capturedUntil) + "/" + rangeEnd
-                        + " chunks=" + state.chunkCount);
+                        + " chunks=" + state.chunkCount
+                        + " elapsedMs=" + sessionElapsedMs
+                        + " charsPerMinute=" + ((Math.max(0L, capturedUntil - sessionStart) * 60000L) / sessionElapsedMs)
+                        + " idleWaitMs=" + idleWaitMs
+                        + " getNextChunkMs=" + getNextChunkMs
+                        + " persistMs=" + state.totalPersistMs
+                        + " checkpointBytes=" + state.totalPersistBytes);
             } catch (IOException failure) {
                 Throwable captureFailure = state == null ? null : state.failure;
                 if (captureFailure instanceof UnalignedAudioChunkException) {
@@ -4108,6 +4157,9 @@ public final class OfflineAudioExportBridge {
         final long endPosition;
         long nextPosition;
         int chunkCount;
+        long totalPersistMs;
+        long totalPersistBytes;
+        long totalAudioPayloadChars;
         boolean finalSeen;
         Throwable failure;
 
