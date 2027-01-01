@@ -93,6 +93,9 @@ public final class OfflineAudioExportBridge {
     private static volatile String autoExportReadId;
     private static volatile String autoExportVoiceId;
     private static final String PREFS_NAME = "elevenreader_audiobook_export";
+    private static final String PREF_STREAM_WS_BASE = "playback_ws_base";
+    private static final String PREF_STREAM_EXPRESSIVENESS = "playback_expressiveness";
+    private static final String PREF_STREAM_READ_ID = "playback_stream_read_id";
     private static final String PREF_PENDING = "pending";
     private static final String PREF_READ_ID = "read_id";
     private static final String PREF_VOICE_ID = "voice_id";
@@ -179,6 +182,7 @@ public final class OfflineAudioExportBridge {
         CaptureState state = null;
         try {
             Object session = findOwningStreamingSession(collector);
+            if (session != null) captureNormalPlaybackStreamConfiguration(session);
             if (session == null) {
                 recordCaptureHookDiagnostic("normal_playback_chunk_session_missing");
                 return;
@@ -482,7 +486,7 @@ public final class OfflineAudioExportBridge {
      * character arrives, so interruption only loses the in-flight chapter.
      */
     private static void captureAndExportRange(
-            Object service, String readId, String voiceId, List<ChapterRow> chapters,
+            Object service, String readId, String voiceId, String wsBase, String expressiveness, List<ChapterRow> chapters,
             File chunkDirectory, File bookDirectory, File manifestFile,
             String bookTitle, String author, String narrator, String language, String genre,
             String publicationDate, String description, int totalChapters,
@@ -520,7 +524,19 @@ public final class OfflineAudioExportBridge {
                 try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, true); }
                 catch (Throwable ignored) {}
                 Method open = service.getClass().getMethod("open", String.class, long.class, String.class);
-                session = open.invoke(service, readId, sessionStart, voiceId);
+                Uri.Builder streamUri = Uri.parse(wsBase).buildUpon()
+                        .appendPath("v1").appendPath("reader").appendPath("reads")
+                        .appendPath("stream").appendPath("v2").appendPath(readId)
+                        .appendQueryParameter("read_id", readId)
+                        .appendQueryParameter("offset", Long.toString(sessionStart))
+                        .appendQueryParameter("voice_id", voiceId);
+                if (expressiveness != null && !expressiveness.trim().isEmpty()) {
+                    streamUri.appendQueryParameter("expressiveness", expressiveness);
+                }
+                String streamUrl = streamUri.build().toString();
+                CrashLogProvider.recordEvent("playback_stream_open_url_built voice_id_present=true expressiveness_present="
+                        + (expressiveness != null && !expressiveness.trim().isEmpty()));
+                session = open.invoke(service, streamUrl, sessionStart, readId);
                 if (session == null) throw new IOException("ElevenReader did not open a playback stream.");
                 try { service.getClass().getMethod("setLoadingAllowed", boolean.class).invoke(service, true); }
                 catch (Throwable ignored) {}
@@ -844,7 +860,50 @@ public final class OfflineAudioExportBridge {
         return invokeOriginalCallback(callback, action);
     }
 
-        private static JSONObject buildExportRequest(Object readMeta, ExportSelection selection)
+        /**
+     * Learn the real playback endpoint and expressiveness from an ordinary WSS
+     * session before checking whether the session belongs to an export. The
+     * background job cannot safely invent the host or playback settings.
+     */
+    private static void captureNormalPlaybackStreamConfiguration(Object session) {
+        try {
+            Object rawUri = fieldValue(session, "uri");
+            if (rawUri == null) return;
+            Uri uri = rawUri instanceof Uri ? (Uri) rawUri : Uri.parse(String.valueOf(rawUri));
+            if (!uri.isHierarchical()) return;
+            String scheme = uri.getScheme();
+            String authority = uri.getEncodedAuthority();
+            if (scheme == null || authority == null || authority.isEmpty()) return;
+            String normalizedScheme = scheme.toLowerCase(Locale.ROOT);
+            if (!"ws".equals(normalizedScheme) && !"wss".equals(normalizedScheme)
+                    && !"http".equals(normalizedScheme) && !"https".equals(normalizedScheme)) return;
+            String wsBase = normalizedScheme + "://" + authority;
+            String expressiveness = uri.getQueryParameter("expressiveness");
+            Activity activity = getCurrentActivity();
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+            String readId = readIdOf(currentReadMeta);
+            if (readId == null || readId.trim().isEmpty()) return;
+            SharedPreferences preferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences.Editor editor = preferences.edit()
+                    .putString(PREF_STREAM_WS_BASE, wsBase)
+                    .putString(PREF_STREAM_READ_ID, readId);
+            if (expressiveness == null || expressiveness.trim().isEmpty()) {
+                editor.remove(PREF_STREAM_EXPRESSIVENESS);
+            } else {
+                editor.putString(PREF_STREAM_EXPRESSIVENESS, expressiveness);
+            }
+            if (editor.commit()) {
+                CrashLogProvider.recordEvent("normal_playback_stream_config_saved scheme="
+                        + normalizedScheme + " expressiveness_present="
+                        + (expressiveness != null && !expressiveness.isEmpty()));
+            }
+        } catch (Throwable failure) {
+            CrashLogProvider.recordEvent("normal_playback_stream_config_capture_failed="
+                    + failure.getClass().getSimpleName());
+        }
+    }
+
+    private static JSONObject buildExportRequest(Object readMeta, ExportSelection selection)
             throws IOException, JSONException {
         try {
             String readId = readIdOf(readMeta);
@@ -1149,7 +1208,10 @@ public final class OfflineAudioExportBridge {
         }
         ExportSelection selection = selected.isEmpty() ? null : new ExportSelection(selected, chapters.length());
         File outputDirectory = new File(context.getFilesDir(), "elevenreader-exports");
-        File chapterDirectory = exportPlaybackBook(context, readId, voiceId, title,
+        String wsBase = request.optString("wsBase", "");
+        String expressiveness = request.optString("expressiveness", null);
+        if (wsBase.isEmpty()) throw new IOException("Please play the book once first, then retry the export.");
+        File chapterDirectory = exportPlaybackBook(context, readId, voiceId, wsBase, expressiveness, title,
                 request.optString("author", ""), request.optString("narrator", ""),
                 request.optString("language", ""), request.optString("genre", ""),
                 request.optString("publicationDate", ""), request.optString("description", ""),
@@ -1866,7 +1928,18 @@ public final class OfflineAudioExportBridge {
         try {
             CrashLogProvider.recordEvent("m4b_export_begin_entered");
             JSONObject request = buildExportRequest(readMetaForExport, selection);
-            CrashLogProvider.recordEvent("m4b_export_request_metadata_built");
+            SharedPreferences streamPreferences = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String wsBase = streamPreferences.getString(PREF_STREAM_WS_BASE, null);
+            String streamReadId = streamPreferences.getString(PREF_STREAM_READ_ID, null);
+            if (wsBase == null || wsBase.trim().isEmpty() || !request.getString("readId").equals(streamReadId)) {
+                throw new IOException("Please play the book once first, then start the audiobook export again.");
+            }
+            request.put("wsBase", wsBase);
+            String expressiveness = streamPreferences.getString(PREF_STREAM_EXPRESSIVENESS, null);
+            if (expressiveness != null && !expressiveness.trim().isEmpty()) {
+                request.put("expressiveness", expressiveness);
+            }
+            CrashLogProvider.recordEvent("m4b_export_request_metadata_built stream_config_present=true");
             String readId = request.getString("readId");
             String voiceId = request.getString("voiceId");
             String selectionKey = request.optString("selectionKey", "all");
@@ -2189,7 +2262,10 @@ public final class OfflineAudioExportBridge {
                 chapters.put(row);
             }
             if (progressListener != null) progressListener.onProgress(0, chapters.length());
-            return exportPlaybackBook(context, readId, voiceId, title, author, narrator,
+            SharedPreferences streamPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String wsBase = streamPreferences.getString(PREF_STREAM_WS_BASE, null);
+            String expressiveness = streamPreferences.getString(PREF_STREAM_EXPRESSIVENESS, null);
+            return exportPlaybackBook(context, readId, voiceId, wsBase, expressiveness, title, author, narrator,
                     language, genre, publicationDate, description, coverUrl, chapters,
                     outputDirectory, progressListener, cancelSignal, selection);
         } catch (IOException | JSONException failure) {
@@ -2200,7 +2276,7 @@ public final class OfflineAudioExportBridge {
     }
 
             private static File exportPlaybackBook(
-            Context context, String readId, String voiceId, String bookTitle,
+            Context context, String readId, String voiceId, String wsBase, String expressiveness, String bookTitle,
             String author, String narrator, String language, String genre,
             String publicationDate, String description, String coverUrl,
             JSONArray chapters, File outputDirectory, ExportProgressListener progressListener,
@@ -2289,7 +2365,7 @@ public final class OfflineAudioExportBridge {
                 ChapterRow last = group.get(group.size() - 1);
                 File captureDirectory = new File(bookDirectory,
                         "capture-range-" + first.index + "-" + last.index + "-" + groupNumber++ + "-" + UUID.randomUUID().toString());
-                captureAndExportRange(isolatedService, readId, voiceId, group, captureDirectory,
+                captureAndExportRange(isolatedService, readId, voiceId, wsBase, expressiveness, group, captureDirectory,
                         bookDirectory, manifestFile, bookTitle, author, narrator, language, genre,
                         publicationDate, description, rows.size(), completed, progressListener, cancelSignal);
                 group.clear();
