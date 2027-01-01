@@ -343,6 +343,14 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("clearInflightPublication(context, inflightId)", recovery)
         self.assertIn("isMediaStorePublished(context, uri)", recovery)
 
+    def test_m4b_and_export_logs_share_downloads_elevenreader_folder(self):
+        copy = method_body(self.bridge, "private static Uri copyToDownloads(")
+        self.assertIn('Environment.DIRECTORY_DOWNLOADS + "/ElevenReader"', copy)
+        log_path = (Path(__file__).resolve().parents[1] /
+                    "extensions/extension/src/main/java/app/elevenreader/extension/ExportLogStore.java")
+        log_source = log_path.read_text(encoding="utf-8")
+        save = method_body(log_source, "private static void saveFullLog(")
+        self.assertIn('Environment.DIRECTORY_DOWNLOADS + "/ElevenReader"', save)
     def test_export_diagnostics_preserve_wrapped_capture_failure_causes(self):
         self.assertIn("Throwable cause = failure", self.export_log)
         self.assertIn("cause.getCause()", self.export_log)
