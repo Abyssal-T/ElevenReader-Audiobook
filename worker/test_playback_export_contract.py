@@ -160,7 +160,9 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("CANCEL_DOWNLOAD", body)
 
     def test_voice_id_uri_query_callsite_is_replaced_by_a_hierarchical_guard(self):
-        patch = method_body(self.patch, "val streamingUriMethod = StreamingApiVoiceIdUriFingerprint.method")
+        patch_start = self.patch.index("val streamingUriMethod = StreamingApiVoiceIdUriFingerprint.method")
+        patch_end = self.patch.index("// Capture enriched MP3 + character-alignment events", patch_start)
+        patch = self.patch[patch_start:patch_end]
         self.assertIn('"safeGetQueryParameter"', patch)
         self.assertIn("val guardedCallIndex = uriQueryCallIndex", patch)
         self.assertNotIn("normalizeStreamingUriArgument", patch)
