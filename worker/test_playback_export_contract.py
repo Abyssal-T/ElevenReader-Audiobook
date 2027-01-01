@@ -401,6 +401,13 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn('version="${major}.${minor}.$((patch + distance))"', workflow)
         self.assertNotIn("git tag --list 'v[0-9]*' --sort=-v:refname", workflow)
 
+    def test_export_status_reports_preserved_unaligned_audio_payloads(self):
+        status = method_body(self.bridge, "private static void showExportStatus(")
+        self.assertIn('new File(bookDirectory, "pending-unaligned")', status)
+        self.assertIn("pendingAlignmentPayloads++", status)
+        self.assertIn("Pending unaligned audio preserved for retry:", status)
+        self.assertIn("pendingPayloadBytes", status)
+
     def test_export_progress_emits_actionable_stages_and_chapter_checkpoints(self):
         capture = method_body(self.bridge, "private static void captureAndExportRange(")
         for event in ("Preparing chapters", "Connecting playback stream", "Playback stream connected",
