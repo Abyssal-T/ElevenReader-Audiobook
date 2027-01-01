@@ -411,6 +411,8 @@ class PlaybackExportArchitectureContractTests(unittest.TestCase):
         self.assertIn("captured * 1000L / total", execute)
         self.assertIn('+ "."', execute)
         self.assertIn('"Generating playback audio " + percentage', execute)
+        self.assertIn("playback_capture_progress captured=", execute)
+        self.assertIn("lastProgressTenths[0] != tenthsPercent", execute)
 
     def test_export_status_reports_preserved_unaligned_audio_payloads(self):
         status = method_body(self.bridge, "private static void showExportStatus(")
