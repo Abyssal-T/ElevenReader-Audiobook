@@ -389,12 +389,16 @@ public final class OfflineAudioExportBridge {
             result.append(" base64Shape=")
                     .append(encoded.matches("[A-Za-z0-9+/=_\\r\\n-]+")
                             && encoded.replaceAll("\\s", "").length() % 4 != 1);
-            try {
-                byte[] decoded = Base64.decode(encoded, Base64.DEFAULT);
-                result.append(" decodedBytes=").append(decoded.length)
-                        .append(" audioSignature=").append(describeAudioSignature(decoded));
-            } catch (Throwable decodeFailure) {
-                result.append(" decodeError=").append(decodeFailure.getClass().getSimpleName());
+            if (encoded.length() > 64 * 1024) {
+                result.append(" decodeSkipped=diagnostic-size-limit");
+            } else {
+                try {
+                    byte[] decoded = Base64.decode(encoded, Base64.DEFAULT);
+                    result.append(" decodedBytes=").append(decoded.length)
+                            .append(" audioSignature=").append(describeAudioSignature(decoded));
+                } catch (Throwable decodeFailure) {
+                    result.append(" decodeError=").append(decodeFailure.getClass().getSimpleName());
+                }
             }
         }
         String value = result.toString();
